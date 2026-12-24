@@ -151,33 +151,49 @@ class Executor:
             return "+".join(k.strip().lower() for k in str(act.get("keys", "")).split("+")) in config.RISKY_KEYS
         return False
 
+    @staticmethod
+    def _verify(el: uia.Element) -> tuple[bool, str]:
+        return uia.with_timeout(lambda: uia.verify(el), config.UIA_CALL_TIMEOUT_S,
+                                (False, f"target check timed out after {config.UIA_CALL_TIMEOUT_S:.0f}s"))
+
     def _check_target(self, act: dict, el: uia.Element | None, frame: Frame | None,
-                      snap: uia.Snapshot) -> tuple[bool, str]:
+                      snap: uia.Snapshot) -> tuple[bool, str, uia.Element | None]:
+        """Returns (ok, reason, element to use). The element differs from `el` only when the
+        target moved and was found again (same name and type, exactly one match, re-verified)."""
         a = act.get("a")
         if a in _TARGETED or (el is not None and a in ("type", "scroll")):
             if el is None:
-                return False, f"unknown element id {act.get('id')}"
-            return uia.with_timeout(lambda: uia.verify(el), config.UIA_CALL_TIMEOUT_S,
-                                    (False, f"target check timed out after {config.UIA_CALL_TIMEOUT_S:.0f}s"))
+                return False, f"unknown element id {act.get('id')}", el
+            ok, why = self._verify(el)
+            if ok or not why.startswith(uia.REFINDABLE):
+                return ok, why, el  # renamed, disabled, covered...: refuse, don't search
+            new, how = uia.with_timeout(lambda: uia.refind(el), config.UIA_CALL_TIMEOUT_S,
+                                        (None, "search timed out"))
+            if new is None:
+                return False, f"{why}; not found again: {how}", el
+            ok2, why2 = self._verify(new)
+            if not ok2:
+                return False, f"{why}; found again but {why2}", el
+            return True, how, new
         if a == "click_xy":
             if "_pt" not in act:
-                return False, "point is outside the screenshot"
+                return False, "point is outside the screenshot", el
             x, y = act["_pt"]
             # the screenshot only describes the window it was taken of, where it was
             if uia.foreground_hwnd() != snap.hwnd:
-                return False, "foreground window changed since the screenshot"
+                return False, "foreground window changed since the screenshot", el
             rect = uia.with_timeout(lambda: uia.window_rect(snap.hwnd), config.UIA_CALL_TIMEOUT_S, None)
             if rect is None:
-                return False, "could not read the window position"
+                return False, "could not read the window position", el
             if any(abs(p - q) > config.RECT_TOLERANCE_PX for p, q in zip(rect, snap.rect)):
-                return False, f"window moved or resized {snap.rect} -> {rect}"
+                return False, f"window moved or resized {snap.rect} -> {rect}", el
             if frame is None:
-                return False, "no reference frame to compare pixels with"
+                return False, "no reference frame to compare pixels with", el
             box = (x - 12, y - 12, x + 12, y + 12)
             diff = patch_diff(frame.crop(*box), grab(box))
             if diff > config.PIXEL_DIFF_MAX:
-                return False, f"screen changed at target (diff {diff:.0f})"
-        return True, "ok"
+                return False, f"screen changed at target (diff {diff:.0f})", el
+        return True, "ok", el
 
     # ------------------------------------------------------------ run
     def run(self, actions: Iterable[dict], instruction: str, snap: uia.Snapshot,
@@ -250,11 +266,31 @@ class Executor:
                 confirmed = True
                 trace.info["confirm"] = "accepted"
                 trace.mark("confirm_done")
-            ok, why = self._check_target(act, el, frame, snap)  # after confirming: the screen may have changed
+            ok, why, found = self._check_target(act, el, frame, snap)  # after confirming: the screen may have changed
             if not ok:  # the screen is not what the plan assumed: stop the chain
                 results.append({"a": a, "ok": False, "why": why})
                 print(f"  ! not doing '{what}': {why}")
                 break
+            if found is not el:  # the target moved and was found again
+                trace.info.setdefault("refound", []).append({"id": el.id, "name": el.name,
+                                                             "from": list(el.rect), "to": list(found.rect)})
+                print(f'  (target "{el.name}" moved; {why})')
+                el = found
+                what = describe(act, el)
+                if act.get("risky") or instruction_risky or self._looks_risky(act, el):
+                    # whatever was confirmed was about the old place: ask again, even if confirmed before
+                    trace.mark("confirm_asked")
+                    if not self.safety.confirm(f"{what} (it moved: {why})"):
+                        trace.info["confirm"] = "declined (moved target)"
+                        results.append({"a": a, "ok": False, "why": "user declined moved target"})
+                        break
+                    trace.info["confirm"] = "accepted (moved target)"
+                    trace.mark("confirm_done")
+                    ok, why = self._verify(el)  # the screen may have changed again while asking
+                    if not ok:
+                        results.append({"a": a, "ok": False, "why": f"moved target changed while confirming: {why}"})
+                        print(f"  ! not doing '{what}': {why}")
+                        break
             if a in ("type", "key"):
                 act, blocked = self._keyboard_guard(act, el, enter_said, terminal_ok, confirmed, trace)
                 if blocked:

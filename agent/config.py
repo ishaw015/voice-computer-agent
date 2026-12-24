@@ -42,6 +42,8 @@ TASKBAR_TIME_BUDGET_S = 0.2
 MIN_ELEMENTS_BEFORE_SCREENSHOT = 3   # fewer than this: send a screenshot too
 UIA_CALL_TIMEOUT_S = 2.0     # a target check that takes longer is treated as failed (refuse)
 RECT_TOLERANCE_PX = 3       # target may move this much and still count as unchanged
+REFIND_TIME_BUDGET_S = 1.0  # moved target: search its window this long for the same name + type
+REFIND_MAX_ELEMENTS = 400   # ... and give up (refuse) if the window has more than this
 PIXEL_DIFF_MAX = 12.0        # for click_xy: mean pixel change allowed (0-255)
 
 # --- Concurrent pipeline ---

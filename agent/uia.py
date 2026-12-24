@@ -116,7 +116,8 @@ class Snapshot:
         return "\n".join(lines)
 
 
-def _collect(root, out: list[Element], deadline: float, max_depth: int) -> bool:
+def _collect(root, out: list[Element], deadline: float, max_depth: int,
+             max_elements: int = config.MAX_UI_ELEMENTS) -> bool:
     """Depth-first walk that skips invisible subtrees. Returns True if cut short."""
     try:
         top_hwnd = root.NativeWindowHandle or 0
@@ -124,7 +125,7 @@ def _collect(root, out: list[Element], deadline: float, max_depth: int) -> bool:
         top_hwnd = 0
     stack = [(root, 0)]
     while stack:
-        if now() > deadline or len(out) >= config.MAX_UI_ELEMENTS:
+        if now() > deadline or len(out) >= max_elements:
             return True
         c, depth = stack.pop()
         try:
@@ -263,6 +264,51 @@ def _container_fallback(hit, el: Element) -> bool:
     return bool(el.top_hwnd) and _root_window_at(*el.center) == el.top_hwnd
 
 
+REFINDABLE = ("target moved", "target gone", "target no longer visible")
+
+
+def _own_hwnd(c) -> int:
+    """Window handle of the element itself (standard Windows controls have one; web/XAML content doesn't)."""
+    try:
+        return c.NativeWindowHandle or 0
+    except Exception:
+        return 0
+
+
+def _hidden_native(c) -> bool:
+    """A hidden standard control keeps reporting its old rectangle as visible: ask Windows instead."""
+    h = _own_hwnd(c)
+    return bool(h) and not ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(h))
+
+
+def refind(el: Element) -> tuple[Element | None, str]:
+    """Look for a target that moved: same name and type, in the same top-level window.
+    Exactly one match, or nothing: missing, ambiguous or an incomplete search all refuse."""
+    if not el.name:
+        return None, "it has no name to search by"
+    if not el.top_hwnd:
+        return None, "its window is unknown"
+    try:
+        root = auto.ControlFromHandle(el.top_hwnd)
+        if root is None:
+            return None, "its window is gone"
+    except Exception:
+        return None, "its window is gone"
+    found: list[Element] = []
+    cut = _collect(root, found, now() + config.REFIND_TIME_BUDGET_S, config.UIA_MAX_DEPTH,
+                   config.REFIND_MAX_ELEMENTS)
+    matches = [e for e in found if e.name == el.name and e.ctype == el.ctype and not _hidden_native(e.control)]
+    if cut:
+        return None, f"window too large to search completely ({len(found)} elements checked)"
+    if not matches:
+        return None, f'no {el.ctype.removesuffix("Control")} "{el.name}" in the window any more'
+    if len(matches) > 1:
+        return None, f'ambiguous: {len(matches)} {el.ctype.removesuffix("Control")}s named "{el.name}"'
+    m = matches[0]
+    m.id = el.id
+    return m, f"found again: moved {el.rect} -> {m.rect}"
+
+
 def verify(el: Element) -> tuple[bool, str]:
     """Is the target still there, unchanged, enabled and actually on top at its centre?"""
     c = el.control
@@ -274,6 +320,8 @@ def verify(el: Element) -> tuple[bool, str]:
         return False, f"target gone ({e.__class__.__name__})"
     if r.width() <= 0 or r.height() <= 0 or offscreen:
         return False, "target no longer visible"
+    if _hidden_native(c):
+        return False, "target no longer visible (hidden)"
     if any(abs(a - b) > config.RECT_TOLERANCE_PX for a, b in zip(rect, el.rect)):
         return False, f"target moved {el.rect} -> {rect}"
     if name != el.name:
@@ -289,6 +337,8 @@ def verify(el: Element) -> tuple[bool, str]:
         return False, "nothing at target point"
     if _is_target_or_inside(hit, el.runtime_id, el.rect):
         return True, "ok"
-    if _container_fallback(hit, el):
+    # The fallback is for web/XAML content (no window handle of its own), where hit tests are
+    # coarse. A standard control's own hit test is exact, so a miss there is a real miss.
+    if not _own_hwnd(c) and _container_fallback(hit, el):
         return True, "ok (window on top is the target's own)"
     return False, f'target covered by {hit.ControlTypeName} "{_name(hit)}"'
