@@ -33,7 +33,7 @@ from . import config  # importing the package sets DPI awareness first
 from . import uia, watcher
 from .executor import Executor
 from .listener import Listener, MicSource, Utterance, WavSource, load_model
-from .planner import Planner
+from .planner import Planner, StreamHandle
 from .safety import Safety, Stopped
 from .sequential import NO, YES
 from .timing import Trace, now
@@ -149,6 +149,7 @@ class Request:
         self.text, self.frame, self.snap, self.speculative = text, frame, snap, speculative
         self.cancel = threading.Event()
         self.trace = Trace("request")
+        self.handle = StreamHandle(self.trace)
         self.q: queue.Queue = queue.Queue()
         self.collected: list[dict] = []
         self.image, self.shot = None, None
@@ -163,14 +164,22 @@ class Request:
     def _run(self):
         try:
             contents = self._planner.build_contents(self.text, self.snap, self.image)
-            for act in self._planner.stream(contents, self.trace,
+            for act in self._planner.stream(contents, self.trace, handle=self.handle,
                                             cancelled=lambda: self.cancel.is_set() or self._stop.is_set()):
+                if self.cancel.is_set():
+                    break  # never hand on an action that arrived after the cancel
                 self.collected.append(act)
                 self.q.put(act)
         except Exception as e:  # never leave the executor waiting
             self.q.put({"a": "none", "say": f"planner error: {e.__class__.__name__}"})
         finally:
             self.q.put(None)
+
+    def abort(self) -> None:
+        """Cancel now: close the Gemini stream and release whoever waits for actions."""
+        self.cancel.set()
+        self.handle.cancel()
+        self.q.put(None)
 
     def actions(self):
         """Generator for the executor: yields each action the moment it arrives."""
@@ -181,7 +190,7 @@ class Request:
                 if self._stop.is_set() or self.cancel.is_set():
                     return
                 continue
-            if item is None:
+            if item is None or self.cancel.is_set():
                 return
             yield item
 
@@ -197,6 +206,8 @@ class Pipeline:
         self.spec: Request | None = None
         self.job: threading.Thread | None = None
         self.job_cancel = threading.Event()
+        self.job_req: Request | None = None
+        self.acting: list[threading.Event] = []  # one per command; set once it can no longer act
         self.answers: queue.Queue = queue.Queue()
         self.awaiting = threading.Event()
         self.listener: Listener | None = None
@@ -226,7 +237,7 @@ class Pipeline:
 
     def _cancel_spec(self, why: str):
         if self.spec is not None:
-            self.spec.cancel.set()
+            self.spec.abort()
             print(f'  (cancelled speculative request "{self.spec.text}": {why})')
             self.spec = None
 
@@ -251,9 +262,16 @@ class Pipeline:
             return
 
         if self.job is not None and self.job.is_alive():  # newest instruction wins
-            self.job_cancel.set()
+            self.job_cancel.set()  # stops it between steps, inside waits and questions
+            if self.job_req is not None:
+                self.job_req.abort()  # and closes its Gemini stream now
             trace.info["cancelled_previous"] = True
-            self.job.join(timeout=3)
+        # The new job (below) waits for every older one to end before it acts. The listener
+        # (this thread) does not wait, so speech is still heard meanwhile.
+        self.acting = [e for e in self.acting if not e.is_set()]
+        older = list(self.acting)
+        done_acting = threading.Event()
+        self.acting.append(done_acting)
 
         req: Request | None = None
         acts = fast_path(text) if self.use_fast_path else None
@@ -280,27 +298,55 @@ class Pipeline:
         trace.mark("screen_ready", frame.t)
 
         self.job_cancel = threading.Event()
+        self.job_req = req
         self.job = threading.Thread(target=self._execute, daemon=True, name="executor",
-                                    args=(trace, text, source, snap, frame, shot, req, self.job_cancel))
+                                    args=(trace, text, source, snap, frame, shot, req, self.job_cancel,
+                                          older, done_acting))
         self.job.start()
 
     # ------------------------------------------------ executor thread
-    def _execute(self, trace, text, source, snap, frame, shot, req, cancel):
+    def _wait_for_older(self, older, trace, req, cancel) -> bool:
+        """Never act while an older command still can. True = safe to act now."""
+        if not older:
+            return True
+        deadline = now() + config.PREVIOUS_JOB_STOP_S
+        for e in older:
+            e.wait(max(0.0, deadline - now()))
+        waited = round((now() - (deadline - config.PREVIOUS_JOB_STOP_S)) * 1000)
+        trace.info["waited_for_previous_ms"] = waited
+        if all(e.is_set() for e in older):
+            return True
+        why = (f"previous command still running after {config.PREVIOUS_JOB_STOP_S:.0f}s: "
+               "not acting (press Esc to stop everything)")
+        print(f"  ! {why}")
+        trace.info["results"] = [{"a": None, "ok": False, "why": why}]
+        cancel.set()
+        if req is not None:
+            req.abort()
+        return False
+
+    def _execute(self, trace, text, source, snap, frame, shot, req, cancel, older=(), done_acting=None):
         try:
-            with uia.MTA():
-                trace.info["results"] = self.executor.run(source, text, snap, frame, trace, shot,
-                                                          cancelled=cancel.is_set)
+            if self._wait_for_older(older, trace, req, cancel):
+                with uia.MTA():
+                    trace.info["results"] = self.executor.run(source, text, snap, frame, trace, shot,
+                                                              cancelled=cancel.is_set)
         except Stopped:
             return
         except Exception as e:
             trace.info["error"] = f"{e.__class__.__name__}: {e}"
             print(f"  ! executor error: {e}")
+        finally:
+            if done_acting is not None:
+                done_acting.set()  # from here on this command cannot act: a newer one may start
         if req is not None:
-            req.thread.join(timeout=10)
-            for k in ("request_sent", "first_token"):
+            # an aborted request may still be waiting for the server: don't hold up the log for it
+            req.thread.join(timeout=0.5 if req.cancel.is_set() else 10)
+            for k in ("request_sent", "response_open", "first_token", "cancelled"):
                 if k in req.trace.marks:
                     trace.marks[k] = req.trace.marks[k]
-            trace.info.update({k: v for k, v in req.trace.info.items() if k in ("tokens", "error", "requests_today")})
+            trace.info.update({k: v for k, v in req.trace.info.items()
+                               if k in ("tokens", "error", "requests_today", "cancelled")})
             trace.info["actions"] = req.collected
             trace.info["speculative"] = req.speculative
             if req.image:

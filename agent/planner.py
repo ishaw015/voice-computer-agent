@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from typing import Callable, Iterator
 
@@ -70,12 +71,49 @@ def parse_actions(text: str) -> list[dict]:
     return found
 
 
+class StreamHandle:
+    """Lets another thread stop one Gemini stream at once.
+
+    cancel() closes the HTTP response if it is open (the reading thread then stops), or
+    closes it the moment it opens. A request cancelled before it is sent is never sent."""
+
+    def __init__(self, trace: Trace | None = None):
+        self._lock = threading.Lock()
+        self.cancelled = False
+        self.response = None
+        self.trace = trace
+
+    def opened(self, response) -> None:
+        with self._lock:
+            self.response = response
+            late = self.cancelled
+        if self.trace:
+            self.trace.mark("response_open")
+        if late:
+            self._close(response)
+
+    def cancel(self) -> None:
+        with self._lock:
+            self.cancelled = True
+            r = self.response
+        if r is not None:
+            self._close(r)
+
+    @staticmethod
+    def _close(response) -> None:
+        # closed from a helper thread so a cancelling thread (e.g. the listener) never waits on the network
+        threading.Thread(target=response.close, daemon=True, name="close-stream").start()
+
+
 class Planner:
-    def __init__(self):
+    def __init__(self, base_url: str | None = None):
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise SystemExit("GEMINI_API_KEY is not set. Set it, then restart the terminal.")
-        self.client = genai.Client(api_key=key)
+        self._local = threading.local()  # which StreamHandle the current thread's request belongs to
+        opts = types.HttpOptions(client_args={"event_hooks": {"response": [self._on_response]}},
+                                 **({"base_url": base_url} if base_url else {}))  # base_url: offline tests only
+        self.client = genai.Client(api_key=key, http_options=opts)
         self.gen_config = types.GenerateContentConfig(
             system_instruction=SYSTEM,
             temperature=0,
@@ -99,25 +137,42 @@ class Planner:
             return [types.Part.from_bytes(data=image_png, mime_type="image/png"), text]
         return [text]
 
+    def _on_response(self, response) -> None:
+        """httpx calls this in the requesting thread as soon as the response headers arrive."""
+        handle = getattr(self._local, "handle", None)
+        if handle is not None:
+            handle.opened(response)
+
     def stream(self, contents: list, trace: Trace | None = None,
-               cancelled: Callable[[], bool] | None = None) -> Iterator[dict]:
-        """Yield each action as soon as its line is complete. Stops early if cancelled() is True."""
+               cancelled: Callable[[], bool] | None = None,
+               handle: StreamHandle | None = None) -> Iterator[dict]:
+        """Yield each action as soon as its line is complete.
+        Stops when cancelled() is True or handle.cancel() is called (which closes the stream)."""
+        handle = handle or StreamHandle()
+        handle.trace = handle.trace or trace
+
+        def is_cancelled() -> bool:
+            return handle.cancelled or (cancelled is not None and cancelled())
+
         wait = self._last_request + config.MIN_SECONDS_BETWEEN_REQUESTS - now()
         if wait > 0:
             time.sleep(wait)
+        if is_cancelled():  # never sent: costs no quota
+            if trace:
+                trace.info["cancelled"] = "before sending"
+            return
         self._last_request = now()
         n_today = count_request()
         if trace:
             trace.mark("request_sent")
             trace.info["requests_today"] = n_today
         buf, usage = "", None
+        self._local.handle = handle
         try:
             for chunk in self.client.models.generate_content_stream(
                     model=config.MODEL, contents=contents, config=self.gen_config):
-                if cancelled is not None and cancelled():
-                    if trace:
-                        trace.info["cancelled"] = True
-                    return
+                if is_cancelled():
+                    break
                 usage = chunk.usage_metadata or usage
                 piece = chunk.text or ""
                 if piece and trace:
@@ -126,13 +181,27 @@ class Planner:
                 while "\n" in buf:
                     line, buf = buf.split("\n", 1)
                     yield from parse_actions(line)
-            yield from parse_actions(buf)
+                    if is_cancelled():
+                        break
+            if not is_cancelled():
+                yield from parse_actions(buf)
         except errors.APIError as e:
-            reason = "Gemini rate limit / quota reached (429)" if e.code == 429 else f"Gemini error {e.code}"
-            if trace:
-                trace.info["error"] = f"{e.code}: {str(e)[:200]}"
-            yield {"a": "none", "say": reason, "error": e.code}
+            if not is_cancelled():
+                reason = "Gemini rate limit / quota reached (429)" if e.code == 429 else f"Gemini error {e.code}"
+                if trace:
+                    trace.info["error"] = f"{e.code}: {str(e)[:200]}"
+                yield {"a": "none", "say": reason, "error": e.code}
+        except Exception:
+            if not is_cancelled():
+                raise
+            # closing the stream from another thread makes the read fail: that is the cancel working
         finally:
+            self._local.handle = None
+            if is_cancelled():
+                handle.cancel()  # make sure the connection is closed, not left half-read
+                if trace:
+                    trace.info.setdefault("cancelled", "while streaming")
+                    trace.mark("cancelled")
             if trace and usage is not None:
                 trace.info["tokens"] = {"in": usage.prompt_token_count,
                                         "out": usage.candidates_token_count,

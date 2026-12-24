@@ -19,7 +19,7 @@ def _title(hwnd: int) -> str:
     return buf.value
 
 
-def guarded_confirm(self, what: str, kind: str = "risk") -> bool:
+def guarded_confirm(self, what: str, kind: str = "risk", cancelled=None) -> bool:
     hwnd = uia.foreground_hwnd()
     title = _title(hwnd)
     rect = uia.window_rect(hwnd)

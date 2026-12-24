@@ -117,7 +117,7 @@ finally:
 other.clear()
 
 
-def yes_then_cover(self, what, kind="risk"):
+def yes_then_cover(self, what, kind="risk", cancelled=None):
     ok = xy_guard.guarded_confirm(self, what, kind)
     cover(None)
     return ok

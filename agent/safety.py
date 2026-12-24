@@ -46,8 +46,12 @@ class Safety:
         if self.stop.wait(seconds):
             raise Stopped()
 
-    def confirm(self, what: str, kind: str = "risk") -> bool:
-        """kind 'risk' = delete/send/terminal/Enter; kind 'ask' = the planner checking what you meant."""
+    def confirm(self, what: str, kind: str = "risk", cancelled: Callable[[], bool] | None = None) -> bool:
+        """kind 'risk' = delete/send/terminal/Enter; kind 'ask' = the planner checking what you meant.
+        If cancelled() becomes True (a newer command arrived), the question ends at once with no."""
+        cancelled = cancelled or (lambda: False)
+        if cancelled():
+            return False
         print(f"\n[{'QUESTION' if kind == 'ask' else 'CONFIRM'}] {what if kind == 'ask' else 'About to: ' + what}\n"
               f'  Say "yes" or press Y to go ahead. Say "no" or press N to cancel. '
               f"(No answer in {config.CONFIRM_TIMEOUT_S:.0f}s = cancel.)", flush=True)
@@ -78,8 +82,11 @@ class Safety:
             waited = 0.0
             while not done.is_set() and waited < config.CONFIRM_TIMEOUT_S:
                 self.check()
-                done.wait(0.1)
-                waited += 0.1
+                if cancelled():
+                    print("  -> question dropped: a newer command arrived", flush=True)
+                    return False
+                done.wait(0.05)
+                waited += 0.05
         finally:
             done.set()  # tells the voice thread to give up
             for h in hooks:

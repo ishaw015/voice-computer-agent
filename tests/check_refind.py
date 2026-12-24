@@ -28,7 +28,7 @@ answers: list[bool] = []
 asked: list[str] = []
 
 
-def scripted_confirm(self, what, kind="risk"):
+def scripted_confirm(self, what, kind="risk", cancelled=None):
     asked.append(what)
     ok = answers.pop(0) if answers else False
     print(f"    [confirm] {'YES' if ok else 'NO'}: {what}")

@@ -8,6 +8,8 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import threading
+import time
 from typing import Callable, Iterable
 
 import pyautogui
@@ -94,6 +96,10 @@ class ActionError(Exception):
     pass
 
 
+class Cancelled(ActionError):
+    """A newer command arrived: stop before doing anything else."""
+
+
 def _keys(spec: str) -> list[str]:
     keys = [_KEY_ALIASES.get(k.strip().lower(), k.strip().lower()) for k in str(spec).split("+")]
     if any(k in ("esc", "escape") for k in keys):
@@ -139,6 +145,29 @@ def screenshot_point(act: dict, shot: tuple[int, int, int, int] | None) -> tuple
 class Executor:
     def __init__(self, safety: Safety):
         self.safety = safety
+        self._tl = threading.local()  # the running command's cancel check (per executor thread)
+
+    # ------------------------------------------------------------ cancellation
+    def _cancelled(self) -> bool:
+        fn = getattr(self._tl, "cancelled", None)
+        return bool(fn and fn())
+
+    def _stop_if_cancelled(self) -> None:
+        if self._cancelled():
+            raise Cancelled("cancelled: newer instruction")
+
+    def _sleep(self, seconds: float) -> None:
+        """Like safety.sleep, but a newer command also ends it (Esc still stops everything)."""
+        end = time.perf_counter() + seconds
+        while (left := end - time.perf_counter()) > 0:
+            self.safety.sleep(min(0.05, left))
+            self._stop_if_cancelled()
+
+    def _confirm(self, what: str, kind: str = "risk") -> bool:
+        ok = self.safety.confirm(what, kind=kind, cancelled=self._cancelled)
+        if not ok:
+            self._stop_if_cancelled()  # dropped because of a newer command, not a "no"
+        return ok
 
     # ------------------------------------------------------------ checks
     @staticmethod
@@ -202,113 +231,125 @@ class Executor:
         """Execute actions in order. `actions` may be a live stream (the pipeline passes a
         generator), so each action runs as soon as it arrives. `shot` = (left, top, width,
         height) of the screenshot sent to Gemini, if one was sent."""
+        self._tl.cancelled = cancelled
+        try:
+            return self._run(actions, instruction, snap, frame, trace, shot)
+        finally:
+            self._tl.cancelled = None
+
+    def _run(self, actions, instruction, snap, frame, trace, shot) -> list[dict]:
         results: list[dict] = []
         confirmed = False
         terminal_ok = False
         instruction_risky = bool(_RISKY.search(instruction))
         enter_said = bool(_EXPLICIT_ENTER.search(instruction))
-        for act in actions:
-            self.safety.check()
-            if cancelled is not None and cancelled():
-                results.append({"a": act.get("a"), "ok": False, "why": "cancelled: newer instruction"})
-                print("  (cancelled: a newer instruction arrived)")
-                break
-            a = act.get("a")
-            if a == "ask":
-                # The planner was unsure what was said. A yes here confirms the interpretation
-                # only; a risky step after it still gets its own confirmation below.
-                trace.mark("ask_asked")
-                question = str(act.get("say") or "Did I understand you correctly?")
-                trace.info["asked"] = question
-                if not self.safety.confirm(question, kind="ask"):
-                    trace.info["ask"] = "declined"
-                    results.append({"a": a, "ok": False, "why": "user said no to: " + question})
+        act: dict = {}
+        try:
+            for act in actions:
+                self.safety.check()
+                self._stop_if_cancelled()
+                a = act.get("a")
+                if a == "ask":
+                    # The planner was unsure what was said. A yes here confirms the interpretation
+                    # only; a risky step after it still gets its own confirmation below.
+                    trace.mark("ask_asked")
+                    question = str(act.get("say") or "Did I understand you correctly?")
+                    trace.info["asked"] = question
+                    if not self._confirm(question, kind="ask"):
+                        trace.info["ask"] = "declined"
+                        results.append({"a": a, "ok": False, "why": "user said no to: " + question})
+                        break
+                    trace.info["ask"] = "accepted"
+                    trace.mark("ask_done")
+                    results.append({"a": a, "ok": True, "say": question})
+                    continue
+                if a in ("none", "done"):
+                    if act.get("say"):
+                        print(f"  agent: {act['say']}")
+                    results.append({"a": a, "ok": True, "say": act.get("say", "")})
+                    continue
+                el = snap.by_id(act["id"]) if "id" in act else None
+                if "id" in act and el is None:
+                    results.append({"a": a, "ok": False, "why": f"unknown element id {act['id']}"})
+                    print(f"  ! skipped {a}: unknown element id {act['id']}")
                     break
-                trace.info["ask"] = "accepted"
-                trace.mark("ask_done")
-                results.append({"a": a, "ok": True, "say": question})
-                continue
-            if a in ("none", "done"):
-                if act.get("say"):
-                    print(f"  agent: {act['say']}")
-                results.append({"a": a, "ok": True, "say": act.get("say", "")})
-                continue
-            el = snap.by_id(act["id"]) if "id" in act else None
-            if "id" in act and el is None:
-                results.append({"a": a, "ok": False, "why": f"unknown element id {act['id']}"})
-                print(f"  ! skipped {a}: unknown element id {act['id']}")
-                break
-            if a == "click_xy":
-                pt = screenshot_point(act, shot)
-                if pt is None:
-                    why = "no screenshot was sent" if shot is None else f"point {act.get('x')},{act.get('y')} is outside the screenshot (0-1000)"
-                    results.append({"a": a, "ok": False, "why": why})
-                    print(f"  ! not clicking: {why}")
-                    break
-                act = {**act, "_pt": pt, "_window": snap.title}
-            what = describe(act, el)
-            if a == "click_xy":
-                # A pixel-only target has no name we can check for "delete"/"send": ask every time.
-                # This yes covers this click only, not later risky steps.
-                trace.mark("confirm_asked")
-                if not self.safety.confirm(what):
-                    trace.info["confirm"] = "declined (screenshot click)"
-                    results.append({"a": a, "ok": False, "why": "user declined screenshot click"})
-                    break
-                trace.info["confirm"] = "accepted (screenshot click)"
-                trace.mark("confirm_done")
-            elif not confirmed and (act.get("risky") or instruction_risky or self._looks_risky(act, el)):
-                trace.mark("confirm_asked")
-                if not self.safety.confirm(what):
-                    trace.info["confirm"] = "declined"
-                    results.append({"a": a, "ok": False, "why": "user declined"})
-                    break
-                confirmed = True
-                trace.info["confirm"] = "accepted"
-                trace.mark("confirm_done")
-            ok, why, found = self._check_target(act, el, frame, snap)  # after confirming: the screen may have changed
-            if not ok:  # the screen is not what the plan assumed: stop the chain
-                results.append({"a": a, "ok": False, "why": why})
-                print(f"  ! not doing '{what}': {why}")
-                break
-            if found is not el:  # the target moved and was found again
-                trace.info.setdefault("refound", []).append({"id": el.id, "name": el.name,
-                                                             "from": list(el.rect), "to": list(found.rect)})
-                print(f'  (target "{el.name}" moved; {why})')
-                el = found
+                if a == "click_xy":
+                    pt = screenshot_point(act, shot)
+                    if pt is None:
+                        why = "no screenshot was sent" if shot is None else f"point {act.get('x')},{act.get('y')} is outside the screenshot (0-1000)"
+                        results.append({"a": a, "ok": False, "why": why})
+                        print(f"  ! not clicking: {why}")
+                        break
+                    act = {**act, "_pt": pt, "_window": snap.title}
                 what = describe(act, el)
-                if act.get("risky") or instruction_risky or self._looks_risky(act, el):
-                    # whatever was confirmed was about the old place: ask again, even if confirmed before
+                if a == "click_xy":
+                    # A pixel-only target has no name we can check for "delete"/"send": ask every time.
+                    # This yes covers this click only, not later risky steps.
                     trace.mark("confirm_asked")
-                    if not self.safety.confirm(f"{what} (it moved: {why})"):
-                        trace.info["confirm"] = "declined (moved target)"
-                        results.append({"a": a, "ok": False, "why": "user declined moved target"})
+                    if not self._confirm(what):
+                        trace.info["confirm"] = "declined (screenshot click)"
+                        results.append({"a": a, "ok": False, "why": "user declined screenshot click"})
                         break
-                    trace.info["confirm"] = "accepted (moved target)"
+                    trace.info["confirm"] = "accepted (screenshot click)"
                     trace.mark("confirm_done")
-                    ok, why = self._verify(el)  # the screen may have changed again while asking
-                    if not ok:
-                        results.append({"a": a, "ok": False, "why": f"moved target changed while confirming: {why}"})
-                        print(f"  ! not doing '{what}': {why}")
+                elif not confirmed and (act.get("risky") or instruction_risky or self._looks_risky(act, el)):
+                    trace.mark("confirm_asked")
+                    if not self._confirm(what):
+                        trace.info["confirm"] = "declined"
+                        results.append({"a": a, "ok": False, "why": "user declined"})
                         break
-            if a in ("type", "key"):
-                act, blocked = self._keyboard_guard(act, el, enter_said, terminal_ok, confirmed, trace)
-                if blocked:
-                    results.append({"a": a, "ok": False, "why": blocked})
+                    confirmed = True
+                    trace.info["confirm"] = "accepted"
+                    trace.mark("confirm_done")
+                ok, why, found = self._check_target(act, el, frame, snap)  # after confirming: the screen may have changed
+                if not ok:  # the screen is not what the plan assumed: stop the chain
+                    results.append({"a": a, "ok": False, "why": why})
+                    print(f"  ! not doing '{what}': {why}")
                     break
-                terminal_ok = terminal_ok or trace.info.get("target_kind") == "terminal"
-                confirmed = confirmed or trace.info.get("enter_confirmed", False)
-                what = describe(act, el)
-            trace.mark("target_verified")
-            trace.mark("first_action")
-            try:
-                self._do(act, el)
-            except ActionError as e:
-                results.append({"a": a, "ok": False, "why": str(e)})
-                print(f"  ! {what}: {e}")
-                break
-            results.append({"a": a, "ok": True, **({"screen_pt": list(act["_pt"])} if "_pt" in act else {})})
-            print(f"  did: {what}")
+                if found is not el:  # the target moved and was found again
+                    trace.info.setdefault("refound", []).append({"id": el.id, "name": el.name,
+                                                                 "from": list(el.rect), "to": list(found.rect)})
+                    print(f'  (target "{el.name}" moved; {why})')
+                    el = found
+                    what = describe(act, el)
+                    if act.get("risky") or instruction_risky or self._looks_risky(act, el):
+                        # whatever was confirmed was about the old place: ask again, even if confirmed before
+                        trace.mark("confirm_asked")
+                        if not self._confirm(f"{what} (it moved: {why})"):
+                            trace.info["confirm"] = "declined (moved target)"
+                            results.append({"a": a, "ok": False, "why": "user declined moved target"})
+                            break
+                        trace.info["confirm"] = "accepted (moved target)"
+                        trace.mark("confirm_done")
+                        ok, why = self._verify(el)  # the screen may have changed again while asking
+                        if not ok:
+                            results.append({"a": a, "ok": False, "why": f"moved target changed while confirming: {why}"})
+                            print(f"  ! not doing '{what}': {why}")
+                            break
+                if a in ("type", "key"):
+                    act, blocked = self._keyboard_guard(act, el, enter_said, terminal_ok, confirmed, trace)
+                    if blocked:
+                        results.append({"a": a, "ok": False, "why": blocked})
+                        break
+                    terminal_ok = terminal_ok or trace.info.get("target_kind") == "terminal"
+                    confirmed = confirmed or trace.info.get("enter_confirmed", False)
+                    what = describe(act, el)
+                self._stop_if_cancelled()  # last check: checks and questions above take time
+                trace.mark("target_verified")
+                trace.mark("first_action")
+                try:
+                    self._do(act, el)
+                except Cancelled:
+                    raise
+                except ActionError as e:
+                    results.append({"a": a, "ok": False, "why": str(e)})
+                    print(f"  ! {what}: {e}")
+                    break
+                results.append({"a": a, "ok": True, **({"screen_pt": list(act["_pt"])} if "_pt" in act else {})})
+                print(f"  did: {what}")
+        except Cancelled as e:
+            results.append({"a": act.get("a"), "ok": False, "why": str(e)})
+            print("  (cancelled: a newer instruction arrived)")
         trace.mark("done")
         return results
 
@@ -339,14 +380,14 @@ class Executor:
         what = describe(act, el)
         if kind == "terminal" and not terminal_ok:
             trace.mark("confirm_asked")
-            if not self.safety.confirm(f"{what} INTO A TERMINAL ({where}). Text typed there can run as a command."):
+            if not self._confirm(f"{what} INTO A TERMINAL ({where}). Text typed there can run as a command."):
                 trace.info["confirm"] = "declined (terminal)"
                 return act, f"user declined typing into terminal {where}"
             trace.info["confirm"] = "accepted (terminal)"
             trace.mark("confirm_done")
         if presses_enter(act) and kind in ("chat", "unknown") and not confirmed:
             trace.mark("confirm_asked")
-            if not self.safety.confirm(f"{what} in {where}. Enter here may SEND it."):
+            if not self._confirm(f"{what} in {where}. Enter here may SEND it."):
                 trace.info["confirm"] = "declined (enter = send)"
                 return act, f"user declined Enter in {where}"
             trace.info["confirm"] = "accepted (enter = send)"
@@ -393,7 +434,7 @@ class Executor:
             # on Windows pyautogui sends raw wheel units; one notch = 120
             pyautogui.scroll((-clicks if act.get("dir", "down") == "down" else clicks) * 120)
         elif a == "wait":
-            self.safety.sleep(min(int(act.get("ms", 500)), 3000) / 1000)
+            self._sleep(min(int(act.get("ms", 500)), 3000) / 1000)
         else:
             raise ActionError(f"unknown action '{a}'")
 
@@ -413,17 +454,24 @@ class Executor:
             # Start search types the name and presses Enter. If Start did not open, that text
             # and Enter would go to whatever window has focus (a terminal!), so check first.
             pyautogui.press("win")
-            self.safety.sleep(config.START_MENU_WAIT_S)
-            if foreground_process() not in config.START_PROCESSES:
-                raise ActionError(f"Start menu did not open (front: {foreground_process()}); typed nothing")
-            self._type(name)
-            self.safety.sleep(config.SEARCH_RESULTS_WAIT_S)
-            if foreground_process() not in config.START_PROCESSES:
-                raise ActionError("Start menu lost focus; did not press Enter")
+            try:
+                self._sleep(config.START_MENU_WAIT_S)
+                if foreground_process() not in config.START_PROCESSES:
+                    raise ActionError(f"Start menu did not open (front: {foreground_process()}); typed nothing")
+                self._type(name)
+                self._sleep(config.SEARCH_RESULTS_WAIT_S)
+                if foreground_process() not in config.START_PROCESSES:
+                    raise ActionError("Start menu lost focus; did not press Enter")
+                self._stop_if_cancelled()
+            except Cancelled:
+                # never press Enter for a cancelled command; close Start again (Win toggles it, Esc is the user's)
+                if foreground_process() in config.START_PROCESSES:
+                    pyautogui.press("win")
+                raise
             pyautogui.press("enter")
         waited = 0.0
         while waited < config.APP_OPEN_TIMEOUT_S:  # wait for the new window (not counted as latency)
-            self.safety.sleep(0.1)
+            self._sleep(0.1)  # a newer command stops the waiting (the app may still open)
             waited += 0.1
             if uia.foreground_hwnd() != before_handle and foreground_process() not in config.START_PROCESSES:
                 return
