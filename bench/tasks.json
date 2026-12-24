@@ -1,0 +1,10 @@
+[
+  {"id": "open_notepad",    "say": "open notepad"},
+  {"id": "type_hello",      "say": "type hello world"},
+  {"id": "select_all",      "say": "select all"},
+  {"id": "open_settings",   "say": "open settings"},
+  {"id": "open_calculator", "say": "open calculator"},
+  {"id": "click_start",     "say": "click the start button"},
+  {"id": "minimize",        "say": "minimize this window"},
+  {"id": "delete_text",     "say": "delete everything", "risky": true}
+]

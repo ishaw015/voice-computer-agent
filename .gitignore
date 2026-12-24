@@ -1,0 +1,38 @@
+# --- Secrets: never commit keys ---
+.env
+.env.*
+*.env
+*.key
+*.pem
+secrets*
+credentials*
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# --- Large downloads ---
+models/
+
+# --- Voice recordings ---
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+recordings/
+bench/audio/
+
+# --- Screenshots ---
+screenshots/
+*.png
+*.jpg
+*.jpeg
+*.bmp
+
+# --- Editor / OS clutter ---
+.vscode/
+Thumbs.db
+desktop.ini

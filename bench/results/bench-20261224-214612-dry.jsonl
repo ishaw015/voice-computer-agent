@@ -1,0 +1,1 @@
+{"run_id": "bench-20261224-214612-dry", "config": "pipeline+fast", "task": "type_hello", "file": "type_hello_1.wav", "risky": false, "success": null, "why": "setup failed: could not bring the benchmark pad to the front"}
