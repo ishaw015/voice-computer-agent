@@ -61,10 +61,10 @@ def handle(text: str, trace: Trace, planner: Planner, executor: Executor) -> Non
     trace.mark("ui_ready")
     trace.info.update(elements=len(snap.elements), truncated=snap.truncated, uia_ms=snap.ms)
 
-    image, offset = None, (0, 0)
-    if len(snap.elements) < config.MIN_ELEMENTS_BEFORE_SCREENSHOT:
+    image, shot = None, None
+    if uia.needs_screenshot(snap):
         crop = frame.crop(*snap.rect) if snap.rect[2] > snap.rect[0] else frame
-        image, offset = crop.png(), (crop.left, crop.top)
+        image, shot = crop.png(), (crop.left, crop.top, crop.width, crop.height)
         trace.info["image_bytes"] = len(image)
 
     contents = planner.build_contents(text, snap, image)
@@ -73,7 +73,7 @@ def handle(text: str, trace: Trace, planner: Planner, executor: Executor) -> Non
     trace.info["actions"] = actions
     if not actions:
         print("  (Gemini returned no usable action)")
-    trace.info["results"] = executor.run(actions, text, snap, frame, trace, offset)
+    trace.info["results"] = executor.run(actions, text, snap, frame, trace, shot)
 
 
 def finish(trace: Trace) -> None:

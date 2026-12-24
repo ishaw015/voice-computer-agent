@@ -185,6 +185,29 @@ def snapshot() -> Snapshot:
                     now(), round((now() - t0) * 1000, 1), hwnd)
 
 
+_CAPTION = {"System", "Minimize", "Maximize", "Restore", "Close"}
+
+
+def content_elements(snap: Snapshot) -> list[Element]:
+    """Elements of the foreground window itself, without its title-bar buttons or the taskbar."""
+    return [e for e in snap.elements if e.top_hwnd == snap.hwnd and e.name not in _CAPTION]
+
+
+def needs_screenshot(snap: Snapshot) -> bool:
+    """Send a screenshot when UI Automation sees too little of the window's own content.
+    (Counting the taskbar too meant this never triggered: 0 of 144 logged commands.)"""
+    return len(content_elements(snap)) < config.MIN_ELEMENTS_BEFORE_SCREENSHOT
+
+
+def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    """Current rectangle of a top-level window, measured the same way snapshot() measures it."""
+    try:
+        r = auto.ControlFromHandle(hwnd).BoundingRectangle
+        return r.left, r.top, r.right, r.bottom
+    except Exception:
+        return None
+
+
 def foreground_hwnd() -> int:
     ctypes.windll.user32.GetForegroundWindow.restype = ctypes.c_void_p
     return ctypes.windll.user32.GetForegroundWindow() or 0

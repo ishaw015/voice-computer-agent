@@ -271,3 +271,53 @@ Other changes against the same rows of the previous run:
 - **Seen:** the mic uses Windows' MME audio path. In low-latency mode, MME and DirectSound both report 50 ms input latency. WASAPI and WDM-KS refuse 16 kHz on this mic.
 - **Impact:** "end of speech" was stamped when audio *arrived*, about 50 ms after you actually stopped, so live latency was under-reported by about 50 ms.
 - **Fix:** the mic stream requests low latency and subtracts the driver-reported latency from each chunk's timestamp. WAV playback has no such delay, so benchmarks from recordings will be about 50 ms better than live use. BENCHMARKS.md must say so.
+
+## 2026-12-25
+
+### 26. Screenshot fallback never ran, then clicked in the wrong place
+**Test target:** a window with three shapes drawn on a canvas (green circle, orange square, blue triangle). They have no accessible name, so UI Automation cannot see them.
+
+**Problem 1: the screenshot was never sent (found offline, 0 requests).**
+- The rule was "send a screenshot when fewer than 3 elements are found". The count included the taskbar (25–26 buttons) and the window's own System/Minimize/Maximize/Close.
+- So the count was 29–30 even for a window with nothing usable, and the fallback could never trigger. This is why images were sent in 0 of 144 logged commands.
+- **Fix:** count only the foreground window's own elements, not its title-bar buttons or the taskbar (`uia.needs_screenshot`). Test window: 0 content elements → screenshot sent (670×449 px, 15.8 KB PNG).
+
+**Problem 2: every screenshot click missed (6 requests, all logged with tag `noname-test`).**
+- Gemini gave coordinates on a 0–1000 scale; the code used them as pixels. Example: "click the green circle" → 197, 502, but the screenshot is only 449 px tall.
+- Result: 0/6 hits.
+  - 5 clicks landed below the test window, on whatever was behind it (probably VS Code). Nothing visible broke, but they were unintended clicks.
+  - 1 request failed with Gemini error 503 ("high demand"); nothing was done.
+- The safety checks passed all 5 wrong clicks. They checked only that the point was on screen and that the pixels there had not changed. They did not check that the point was inside the screenshot.
+- Prompt size with the image: 2,535 input tokens (median without an image: 1,461).
+
+**Fixes:**
+1. The prompt asks for x and y from 0 to 1000 across the screenshot. The executor converts them using the screenshot's size and position.
+2. Before every screenshot click:
+   - refuse a point outside 0–1000 (or missing or non-numeric), before asking anything;
+   - refuse if the window in front is not the one in the screenshot;
+   - refuse if that window moved or resized by more than 3 px;
+   - refuse if the pixels at the point changed (existing check).
+3. Every screenshot click asks for confirmation, because a target seen only as pixels has no name to check for "delete" or "send". That yes covers only that click, not later risky steps. The window and pixel checks run after the answer, in case the screen changed while asking.
+
+**Offline test (0 requests): 13/13 passed.**
+- Conversion: corners, middle, out-of-range and invalid values.
+- Real click on the green circle.
+- Refusals:
+  - point outside the screenshot, refused before asking;
+  - window moved after the screenshot;
+  - another window in front before asking: the test confirmation says no;
+  - another window opened *during* the question: the executor refuses "foreground window changed".
+- One test first failed because of my test, not the code: the confirmation said no before the executor's check could run. The test was rewritten to open the other window after the yes.
+
+**Live retest: 6 requests (usage 6 → 12 today), tag `noname-test-2`.** Confirmations were answered by a test-only step that says yes only if the window in front is "No-name target test" and the click point is inside it.
+
+| Run | Version | Command | Gemini (0–1000) | Screen point | Test window recorded | First action (ms) |
+|---|---|---|---|---|---|---|
+| 1 | sequential | green circle | 222, 500 | 523, 474 | green circle ✓ | 1,920 |
+| 2 | pipeline | green circle | 222, 487 | 523, 468 | green circle ✓ | 1,460 |
+| 3 | sequential | orange square | 500, 500 | 710, 474 | orange square ✓ | 1,812 |
+| 4 | pipeline | orange square | 500, 500 | 710, 474 | orange square ✓ | 4,203 |
+| 5 | sequential | blue triangle | 780, 500 | 897, 474 | blue triangle ✓ | 2,118 |
+| 6 | pipeline | blue triangle | 765, 510 | 887, 478 | blue triangle ✓ | 2,031 |
+
+6/6 hits. The times include the automatic confirmation (5–9 ms); a real user's answer would add their own time. These are three simple, well-separated shapes on a plain background, so this shows the conversion and checks work, not how accurately Gemini points in busy windows.

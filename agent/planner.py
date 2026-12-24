@@ -39,7 +39,7 @@ Actions:
 {"a":"key","keys":"ctrl+s"}              press a key or shortcut. Names: enter, tab, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown, f1-f12, win, ctrl, alt, shift, letters, digits
 {"a":"open","app":"notepad"}             launch an app through Start search
 {"a":"scroll","dir":"down","amount":3,"id":N}   id is optional
-{"a":"click_xy","x":X,"y":Y}             only when a screenshot is attached; pixel coordinates inside the screenshot
+{"a":"click_xy","x":X,"y":Y}             only when a screenshot is attached; x and y on a 0-1000 scale of the screenshot (0,0 = top-left, 1000,1000 = bottom-right)
 {"a":"wait","ms":500}
 {"a":"ask","say":"Did you mean ...?"}    ask the user to confirm your reading before the actions that follow it
 {"a":"none","say":"short reason"}        if the instruction is unclear, impossible, or not meant for you
@@ -95,7 +95,7 @@ class Planner:
         text = f"Instruction: {instruction}\n\n{snap.as_text()}"
         if image_png:
             text += ("\n\nA screenshot of the foreground window is attached. "
-                     "For click_xy, give pixel coordinates inside that screenshot.")
+                     "For click_xy, give x and y from 0 to 1000 across the screenshot's width and height.")
             return [types.Part.from_bytes(data=image_png, mime_type="image/png"), text]
         return [text]
 

@@ -115,8 +115,25 @@ def describe(act: dict, el: uia.Element | None) -> str:
         kind = " (a terminal: what is typed there can run as a command)" if _TERMINAL_APP.search(str(act.get("app", ""))) else ""
         return f"open {act.get('app')}{kind}"
     if a == "click_xy":
-        return f"click at {act.get('x')},{act.get('y')} in the screenshot"
+        where = f" = screen {act['_pt'][0]},{act['_pt'][1]}" if "_pt" in act else ""
+        return (f"click at {act.get('x')},{act.get('y')} of 1000 in the screenshot{where}"
+                f' in "{act.get("_window", "?")}" (no accessible name: chosen from pixels only)')
     return f"{a}{target}"
+
+
+def screenshot_point(act: dict, shot: tuple[int, int, int, int] | None) -> tuple[int, int] | None:
+    """Convert click_xy's 0-1000 coordinates to a screen pixel inside the screenshot that was
+    sent (shot = left, top, width, height). None if there was no screenshot or the point is outside it."""
+    if shot is None:
+        return None
+    try:
+        x, y = float(act["x"]), float(act["y"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (0 <= x <= 1000 and 0 <= y <= 1000):
+        return None
+    left, top, w, h = shot
+    return left + min(int(x * w / 1000), w - 1), top + min(int(y * h / 1000), h - 1)
 
 
 class Executor:
@@ -135,7 +152,7 @@ class Executor:
         return False
 
     def _check_target(self, act: dict, el: uia.Element | None, frame: Frame | None,
-                      offset: tuple[int, int]) -> tuple[bool, str]:
+                      snap: uia.Snapshot) -> tuple[bool, str]:
         a = act.get("a")
         if a in _TARGETED or (el is not None and a in ("type", "scroll")):
             if el is None:
@@ -143,12 +160,19 @@ class Executor:
             return uia.with_timeout(lambda: uia.verify(el), config.UIA_CALL_TIMEOUT_S,
                                     (False, f"target check timed out after {config.UIA_CALL_TIMEOUT_S:.0f}s"))
         if a == "click_xy":
-            x, y = int(act.get("x", -1)) + offset[0], int(act.get("y", -1)) + offset[1]
-            w, h = uia._screen_size()
-            if not (0 <= x < w and 0 <= y < h):
-                return False, f"point {x},{y} is off screen"
+            if "_pt" not in act:
+                return False, "point is outside the screenshot"
+            x, y = act["_pt"]
+            # the screenshot only describes the window it was taken of, where it was
+            if uia.foreground_hwnd() != snap.hwnd:
+                return False, "foreground window changed since the screenshot"
+            rect = uia.with_timeout(lambda: uia.window_rect(snap.hwnd), config.UIA_CALL_TIMEOUT_S, None)
+            if rect is None:
+                return False, "could not read the window position"
+            if any(abs(p - q) > config.RECT_TOLERANCE_PX for p, q in zip(rect, snap.rect)):
+                return False, f"window moved or resized {snap.rect} -> {rect}"
             if frame is None:
-                return True, "no reference frame"
+                return False, "no reference frame to compare pixels with"
             box = (x - 12, y - 12, x + 12, y + 12)
             diff = patch_diff(frame.crop(*box), grab(box))
             if diff > config.PIXEL_DIFF_MAX:
@@ -157,10 +181,11 @@ class Executor:
 
     # ------------------------------------------------------------ run
     def run(self, actions: Iterable[dict], instruction: str, snap: uia.Snapshot,
-            frame: Frame | None, trace: Trace, offset: tuple[int, int] = (0, 0),
+            frame: Frame | None, trace: Trace, shot: tuple[int, int, int, int] | None = None,
             cancelled: Callable[[], bool] | None = None) -> list[dict]:
         """Execute actions in order. `actions` may be a live stream (the pipeline passes a
-        generator), so each action runs as soon as it arrives."""
+        generator), so each action runs as soon as it arrives. `shot` = (left, top, width,
+        height) of the screenshot sent to Gemini, if one was sent."""
         results: list[dict] = []
         confirmed = False
         terminal_ok = False
@@ -197,8 +222,26 @@ class Executor:
                 results.append({"a": a, "ok": False, "why": f"unknown element id {act['id']}"})
                 print(f"  ! skipped {a}: unknown element id {act['id']}")
                 break
+            if a == "click_xy":
+                pt = screenshot_point(act, shot)
+                if pt is None:
+                    why = "no screenshot was sent" if shot is None else f"point {act.get('x')},{act.get('y')} is outside the screenshot (0-1000)"
+                    results.append({"a": a, "ok": False, "why": why})
+                    print(f"  ! not clicking: {why}")
+                    break
+                act = {**act, "_pt": pt, "_window": snap.title}
             what = describe(act, el)
-            if not confirmed and (act.get("risky") or instruction_risky or self._looks_risky(act, el)):
+            if a == "click_xy":
+                # A pixel-only target has no name we can check for "delete"/"send": ask every time.
+                # This yes covers this click only, not later risky steps.
+                trace.mark("confirm_asked")
+                if not self.safety.confirm(what):
+                    trace.info["confirm"] = "declined (screenshot click)"
+                    results.append({"a": a, "ok": False, "why": "user declined screenshot click"})
+                    break
+                trace.info["confirm"] = "accepted (screenshot click)"
+                trace.mark("confirm_done")
+            elif not confirmed and (act.get("risky") or instruction_risky or self._looks_risky(act, el)):
                 trace.mark("confirm_asked")
                 if not self.safety.confirm(what):
                     trace.info["confirm"] = "declined"
@@ -207,7 +250,7 @@ class Executor:
                 confirmed = True
                 trace.info["confirm"] = "accepted"
                 trace.mark("confirm_done")
-            ok, why = self._check_target(act, el, frame, offset)
+            ok, why = self._check_target(act, el, frame, snap)  # after confirming: the screen may have changed
             if not ok:  # the screen is not what the plan assumed: stop the chain
                 results.append({"a": a, "ok": False, "why": why})
                 print(f"  ! not doing '{what}': {why}")
@@ -223,12 +266,12 @@ class Executor:
             trace.mark("target_verified")
             trace.mark("first_action")
             try:
-                self._do(act, el, offset)
+                self._do(act, el)
             except ActionError as e:
                 results.append({"a": a, "ok": False, "why": str(e)})
                 print(f"  ! {what}: {e}")
                 break
-            results.append({"a": a, "ok": True})
+            results.append({"a": a, "ok": True, **({"screen_pt": list(act["_pt"])} if "_pt" in act else {})})
             print(f"  did: {what}")
         trace.mark("done")
         return results
@@ -289,14 +332,14 @@ class Executor:
             pyperclip.copy(text)
             pyautogui.hotkey("ctrl", "v")
 
-    def _do(self, act: dict, el: uia.Element | None, offset: tuple[int, int]):
+    def _do(self, act: dict, el: uia.Element | None):
         a = act.get("a")
         if a in _TARGETED:
             fn = {"click": pyautogui.click, "double_click": pyautogui.doubleClick,
                   "right_click": pyautogui.rightClick}[a]
             fn(*el.center)
         elif a == "click_xy":
-            pyautogui.click(int(act["x"]) + offset[0], int(act["y"]) + offset[1])
+            pyautogui.click(*act["_pt"])  # converted and checked in run()
         elif a == "type":
             if el is not None:
                 pyautogui.click(*el.center)

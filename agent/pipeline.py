@@ -151,10 +151,10 @@ class Request:
         self.trace = Trace("request")
         self.q: queue.Queue = queue.Queue()
         self.collected: list[dict] = []
-        self.image, self.offset = None, (0, 0)
-        if len(snap.elements) < config.MIN_ELEMENTS_BEFORE_SCREENSHOT:
+        self.image, self.shot = None, None
+        if uia.needs_screenshot(snap):
             crop = frame.crop(*snap.rect) if snap.rect[2] > snap.rect[0] else frame
-            self.image, self.offset = crop.png(), (crop.left, crop.top)
+            self.image, self.shot = crop.png(), (crop.left, crop.top, crop.width, crop.height)
         self._stop = stop
         self._planner = planner
         self.thread = threading.Thread(target=self._run, daemon=True, name="request")
@@ -262,7 +262,7 @@ class Pipeline:
             trace.info["path"] = "local"
             frame, snap = self.watch.latest(trace)
             trace.mark("plan_ready")
-            source, offset = iter(acts), (0, 0)
+            source, shot = iter(acts), None
             trace.info["actions"] = acts
         else:
             if self.spec is not None and _norm(self.spec.text) == _norm(text) and not self.spec.cancel.is_set():
@@ -273,7 +273,7 @@ class Pipeline:
                 req = Request(self.planner, text, frame, snap, self.stop, speculative=False)
                 trace.info["path"] = "gemini-final"
             self.spec = None
-            frame, snap, offset = req.frame, req.snap, req.offset  # ids refer to this snapshot
+            frame, snap, shot = req.frame, req.snap, req.shot  # ids and points refer to this snapshot
             source = req.actions()
         trace.info.update(elements=len(snap.elements), truncated=snap.truncated, uia_ms=snap.ms)
         trace.mark("ui_ready", snap.t)
@@ -281,14 +281,14 @@ class Pipeline:
 
         self.job_cancel = threading.Event()
         self.job = threading.Thread(target=self._execute, daemon=True, name="executor",
-                                    args=(trace, text, source, snap, frame, offset, req, self.job_cancel))
+                                    args=(trace, text, source, snap, frame, shot, req, self.job_cancel))
         self.job.start()
 
     # ------------------------------------------------ executor thread
-    def _execute(self, trace, text, source, snap, frame, offset, req, cancel):
+    def _execute(self, trace, text, source, snap, frame, shot, req, cancel):
         try:
             with uia.MTA():
-                trace.info["results"] = self.executor.run(source, text, snap, frame, trace, offset,
+                trace.info["results"] = self.executor.run(source, text, snap, frame, trace, shot,
                                                           cancelled=cancel.is_set)
         except Stopped:
             return
