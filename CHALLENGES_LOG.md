@@ -321,3 +321,57 @@ Other changes against the same rows of the previous run:
 | 6 | pipeline | blue triangle | 765, 510 | 887, 478 | blue triangle ✓ | 2,031 |
 
 6/6 hits. The times include the automatic confirmation (5–9 ms); a real user's answer would add their own time. These are three simple, well-separated shapes on a plain background, so this shows the conversion and checks work, not how accurately Gemini points in busy windows.
+
+### 27. A hidden button passed the target check
+**Found by:** the new offline tests for finding a moved target again (`tests/check_refind.py`, test window `tests/buttons_window.py` with real, named Windows buttons). 0 requests.
+
+**Seen:** after the "Save" button was hidden, the target check still passed. The agent clicked the empty spot where it had been. The window recorded no click, so nothing happened, but the check should have refused.
+
+**Cause (probed offline):**
+- After a standard Windows button is hidden, UI Automation still reports its old rectangle and says it is not offscreen.
+- The hit test at its centre returns the parent window.
+- The fallback added for Chrome-based apps (item 5) accepted that: the parent is a container around the target, and it is the target's own window.
+
+**Fix:**
+- If the target has its own window handle (standard Windows controls do; web and XAML content does not), the check asks Windows whether it is visible.
+- The Chrome-app fallback is no longer used for such targets, because their own hit test is exact.
+- Finding a moved target again ignores hidden matches.
+
+**Step 2 built at the same time: finding a moved target again.**
+- If a target moved, vanished or became hidden, the agent searches the same window for the same name and type.
+- **Exactly one match:** it re-checks that element fully and acts there.
+- **It refuses** if there is no match, more than one, the target has no name, or the window is too large to search completely (over 400 elements or 1 s).
+- **A renamed, disabled or covered target** is refused without searching.
+- **Risky targets:** if a moved target is risky, the agent asks again even if the user already said yes, because that yes was about the old place, then checks once more.
+
+**Offline results: 10/10 after the fix (9/10 before; the hidden case was the failure).**
+- unchanged
+- moved, found again and clicked
+- hidden, refused
+- moved with a second "Apply", refused as ambiguous
+- renamed, refused
+- moved and renamed, refused
+- unnamed text box moved, refused
+- risky moved, yes then yes: asked twice, clicked
+- risky moved, yes then no: asked twice, not clicked
+- risky unchanged: asked once
+
+The screenshot-click tests still pass 13/13.
+
+**Live check: 2 requests (usage 12 → 14 today), tag `refind-live`.**
+- Command: "click save". The test moved the Save button 150, 40 px the moment the request was sent, so Gemini's plan pointed at the old place.
+
+| Version | Result | First token → first action |
+|---|---|---|
+| sequential | found again (410,314 → 560,354), clicked Save ✓ | 54 ms |
+| pipeline | found again (same move), clicked Save ✓ | 71 ms |
+
+For comparison, the benchmark medians without a search were 66 and 69 ms. With one run each in a small window, no extra cost is visible; a large window would take longer to search.
+
+**Limitations:**
+1. **Hidden buttons may still be listed to Gemini.** The element list does not ask Windows whether each control is visible, because that would slow every snapshot. Clicking a hidden one is refused, but Gemini may pick it.
+2. **3 elements fail the target check, including VS Code's Close button.** In a check of the 29 elements in VS Code plus the taskbar, 26 passed. These 3 failed:
+   - VS Code's Close button: covered by an unnamed pane;
+   - the VS Code window document: covered by the group "root";
+   - the Claude Code panel document: covered by the group "Claude Code session".
+   None has its own window handle, so this change did not cause it: the Chrome-app fallback does not cover them. The agent refuses to act on them.
