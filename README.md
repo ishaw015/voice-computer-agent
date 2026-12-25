@@ -90,7 +90,7 @@ Every command is logged with its timings to `bench/results/`. The number of Gemi
 **How the benchmark stays safe:**
 - Text tasks run only in a "Benchmark pad" window that the benchmark creates.
 - Every risky confirmation is answered **no** automatically.
-- "Did you mean …?" questions are answered **yes**.
+- - A "Did you mean …?" question about the task's expected action is answered **yes**. Any other is answered **no** and counted as a failure.
 
 ## Tests
 

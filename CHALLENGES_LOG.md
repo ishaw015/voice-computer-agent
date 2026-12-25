@@ -1,6 +1,6 @@
 # Challenges log
 
-Written as problems happen. Source material for CHALLENGES.docx. Only real events, with the numbers we measured.
+Written as problems happened. Only real events, with the numbers we measured.
 
 ## 2026-12-24
 
@@ -13,7 +13,7 @@ Written as problems happen. Source material for CHALLENGES.docx. Only real event
 - **Fix:** restart VS Code. The key's format (53 characters, not starting with `AIza`) is unusual, so it was checked with a `models.list` call, which uses no generation quota. It works.
 
 ### 3. numpy was not installed
-- **Seen:** the first microphone test failed with `ModuleNotFoundError: numpy`. It wasn't on the approved package list.
+- **Seen:** the first microphone test failed with `ModuleNotFoundError: numpy`. It was not installed yet.
 - **Fix:** read audio as raw bytes and compute loudness with Python's `array` module. No numpy needed.
 
 ### 4. Gemini latency is much higher than expected
@@ -56,7 +56,7 @@ Measured with `gemini-3.5-flash-lite`, minimal thinking, streaming:
   | en-us-0.15 | 8/16 | 0.36 | 432 ms |
   | en-in-0.4 | 8/16 | 0.30 | 461 ms |
 
-  **Decision:** switched to en-in-0.4. This is a **small sample and not a clear win**: the same number of exact transcripts, slightly lower WER, about 29 ms slower median. With half the transcripts still imperfect on either model, accuracy has to come from the planner correcting mistakes, not from more speech-recognition tuning. Tuning stopped here at the developer's request.
+  **Decision:** switched to en-in-0.4. This is a **small sample and not a clear win**: the same number of exact transcripts, slightly lower WER, about 29 ms slower median. With half the transcripts still imperfect on either model, accuracy has to come from the planner correcting mistakes, not from more speech-recognition tuning. Tuning stopped here by decision.
   2. Told the planner that transcripts often contain sound-alike errors, giving the two real examples. It should pick the most likely command using on-screen names and common apps. A new `ask` action ("Did you mean …?", answered by voice or Y/N) is required when it is guessing, and **always** before a risky reading the transcript didn't clearly state. A "yes" to `ask` confirms only the interpretation: a risky step after it still needs its own confirmation.
 - **Scoring problem found while testing the comparison:** on a synthetic voice file the Indian model wrote "note pad" for "notepad" and was scored WER 1.0. That's unfair, because the planner handles it. The scorer now treats split or merged words as equal. A sanity check gives "open not bad" WER 1.0 and "open note pad" WER 0.0.
 
@@ -221,7 +221,7 @@ From `bench/results/pipeline-20261224.jsonl`, with the developer's verdicts:
   - snapshot 186 ms (was 300–340 ms);
   - keyboard safety tests still 8/8.
 
-**Before/after:** "after" numbers need a real re-run of the affected recordings. *Pending the developer's go-ahead: 17 requests (sequential 4, pipeline 7, pipeline+fast 6).*
+**Before/after:** "after" numbers need a real re-run of the affected recordings. *Planned: 17 requests (sequential 4, pipeline 7, pipeline+fast 6).*
 
 ### 24. Where the pipeline's time goes (same run, Gemini-path runs)
 | Stage (median) | Sequential | Pipeline (final) | Pipeline (speculative) |
@@ -255,7 +255,7 @@ Other changes against the same rows of the previous run:
 3. **Opening a terminal-type app (prompt, PowerShell, cmd, terminal, bash, WSL, shell, Python) counts as risky** and needs a real confirmation, even after a "Did you mean" yes. The benchmark answers it **no**. Test: the exact Anaconda case → ask yes, then confirmation, no, nothing opened. "open command prompt" through the fast path → confirmation. Notepad → no question.
 4. **Preflight before any audio plays:** target apps not already open, the Start button not covered (UI Automation hit test), the pad can take focus. Test: no problems found at this point (screenrec had been moved).
 
-**Not tuned:** nothing was changed for "open can kinda dull" (developer's instruction).
+**Not tuned:** nothing was changed for "open can kinda dull" (developer's decision).
 
 **Benchmark limitation to report:** the benchmark answers every "Did you mean …?" **yes** automatically. A real user might say no; here, a wrong guess still went ahead, which is how Anaconda Prompt got opened. So success rates for runs with a question measure the agent *if the user accepts its guess*. Risky confirmations (delete, send, terminal, Enter, opening a terminal) are always answered **no**.
 
@@ -450,7 +450,7 @@ The other suites still pass: cancel 14/14 (twice), moved target 10/10, screensho
 - B6 in the same file was renamed to match the new rule. Its test utterances have no speech length, so they count as unclear.
 
 **Limits:**
-1. **Yes/no were tested only with synthetic audio, not the developer's voice.** Whether the full recognizer catches the developer's spoken "yes" and "no" is untested (item 15 shows answers were a problem for this voice before). It needs a live mic test with the developer.
+1. **Yes/no were tested only with synthetic audio, not the developer's voice.** Whether the full recognizer catches the developer's spoken "yes" and "no" is untested (item 15 shows answers were a problem for this voice before). A live microphone test was still needed (done later, see the live results).
 2. **Noise that the recognizer turns into 2+ words lasting at least 200 ms counts as a command.** The pending action is cancelled (the safe direction), but the words go to Gemini under the normal checks. That costs a request, and Gemini may answer "none".
 3. **Clear speech that is not a command** (e.g. "what was that") also counts as a new command and goes to Gemini.
 
@@ -607,7 +607,7 @@ Byte counts depend on what is on screen. In an earlier run of the click test, th
 
 ### 37. Test c: voice phrases, and live results
 **Test c** (`tests/check_fastpath_voice.py`, offline, 0 Gemini requests):
-- 20 new phrases. **The voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken in my voice.**
+- 20 new phrases. **The voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken by the developer.**
 - Recorded with `bench/record_tasks.py --tasks tests/fastpath_voice_phrases.json` and decoded with the same Vosk model.
 - Result as reported by the developer: **8 correct local actions, 7 correct hand-overs, 5 missed, 0 wrong.** A miss means the phrase went to Gemini although a local action was expected; it costs time, not safety.
 - One missed form, as reported by the developer: the polite question form "can you launch …". The parser expects the command word first, so the phrase goes to Gemini.

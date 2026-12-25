@@ -170,7 +170,7 @@ Every number here comes from a saved log in `bench/results/`, and each is labell
 
 - **Test a is not independent:** the rules and test phrases share one author, so the held back half is not fully independent.
 - **Test a was run more than once.** The held-back half was first run once the rules were frozen. It was rerun after a change prompted by the benchmark recordings (version 1 first, then version 2). That change produced 5 wrong actions and was undone; after the undo, both halves gave the results above (#34).
-- **Test c:** the voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken in my voice.
+- **Test c:** the voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken by the developer.
   - Missed phrases cost time, not safety.
   - One missed form was the polite question "can you launch …", which the parser does not handle.
 - **Test b, part 2 (match only):** "click <name>" was planned for every named element in Settings and in File Explorer, both with the taskbar. Result: 0 wrong.

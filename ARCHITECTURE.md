@@ -107,7 +107,7 @@ Every local action goes through the same executor and safety checks as a Gemini 
 | 20 voice phrases, spoken by the developer | 8 local, 7 handed over, 5 missed, 0 wrong |
 
 - The rules and test phrases share one author, so the held back half is not fully independent.
-- The voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken in my voice.
+- The voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken by the developer.
 
 **Limits:**
 - In Settings and File Explorer, the UI read hits its 0.6 s budget (52 and 31–32 elements). The fast path then cannot prove a name is unique, so clicks there go to Gemini.
