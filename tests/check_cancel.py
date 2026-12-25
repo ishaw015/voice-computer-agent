@@ -237,10 +237,12 @@ pipeline_case("B5 speculative request, final words differ: its stream closed at 
 def b7(traces, t1):
     g = traces.get("gamma click delete file")
     return (g is not None and "beta click apply" not in traces,
-            f"question result: {res(g)}; 'beta click apply' was taken as an answer, not run")
+            f"question result: {res(g)}; 'beta click apply' started nothing")
 
 
-pipeline_case("B6 new words while a confirmation question is open: read as an answer (not yes/no), nothing clicked",
+# (these test utterances have no speech length, so classify_answer calls them unclear; spoken
+#  commands during a question are covered in tests/check_answers.py)
+pipeline_case("B6 words with no speech length while a question is open: unclear, nothing started or clicked",
               "gamma click delete file", "beta click apply", 1.0, expect_clicks=[], extra=b7)
 Executor._do = _real_do
 
@@ -249,11 +251,12 @@ print("\n--- C. executor: cancel inside waits, questions and Start search ---")
 
 
 def run_with_cancel(actions, cancel_at, snap=None, safety=None):
+    snap = snap or uia.snapshot()  # before the timer starts, so cancel_at counts from the run itself
+    ex = Executor(safety or Safety())
     flag = threading.Event()
     threading.Timer(cancel_at, flag.set).start()
-    ex = Executor(safety or Safety())
     t0 = now()
-    r = ex.run(actions, "test", snap or uia.snapshot(), None, timing.Trace("offline"), None, cancelled=flag.is_set)
+    r = ex.run(actions, "test", snap, None, timing.Trace("offline"), None, cancelled=flag.is_set)
     return r, now() - t0
 
 

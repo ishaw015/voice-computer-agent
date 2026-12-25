@@ -15,6 +15,37 @@ class Stopped(Exception):
     """Raised when the user pressed Esc."""
 
 
+# ---- what was said while a confirmation question was open
+_YES_WORDS = {"yes", "yeah", "yep", "confirm", "go", "ahead"}
+_NO_WORDS = {"no", "nope", "cancel", "stop", "don't", "dont"}
+_FILLER = {"please", "um", "uh", "hmm", "ah", "er", "oh"}
+
+
+def classify_answer(text: str, speech_ms: float) -> tuple[str, str]:
+    """Returns (kind, command_text). kind is:
+    'yes'      only yes-words: the ONLY thing that approves
+    'no'       only no-words
+    'command'  a clear new command (>= 2 words, normal length, no yes-word); a leading
+               "no"/"cancel" is dropped ("no, open calculator" -> "open calculator")
+    'unclear'  anything else, e.g. noise, one odd word, or "yes" mixed with other words.
+               Unclear speech approves nothing and starts nothing."""
+    words = [w for w in text.lower().replace(",", " ").split() if w not in _FILLER]
+    if not words:
+        return "unclear", ""
+    if set(words) <= _YES_WORDS and ("go" not in words or "ahead" in words) and set(words) != {"ahead"}:
+        return "yes", ""
+    if set(words) <= _NO_WORDS:
+        return "no", ""
+    rest = list(words)
+    while rest and rest[0] in _NO_WORDS:
+        rest.pop(0)
+    command = " ".join(rest)
+    if (len(rest) >= 2 and not set(rest) & {"yes", "yeah", "yep", "confirm"}
+            and speech_ms >= config.MIN_SPEECH_MS and len(command) >= config.MIN_TRANSCRIPT_CHARS):
+        return "command", command
+    return "unclear", ""
+
+
 class Safety:
     def __init__(self, auto_answer: bool | None = None, auto_ask: bool | None = None):
         self.stop = threading.Event()

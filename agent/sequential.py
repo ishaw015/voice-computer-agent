@@ -15,29 +15,39 @@ from pathlib import Path
 from . import config  # importing the package sets DPI awareness first
 from . import uia, watcher
 from .executor import Executor
-from .listener import Listener, MicSource, WavSource, load_model
+from .listener import Listener, MicSource, Utterance, WavSource, load_model
 from .planner import Planner
-from .safety import Safety, Stopped
+from .safety import Safety, Stopped, classify_answer
 from .timing import Trace, now
 
 YES = {"yes", "confirm", "go ahead"}
 NO = {"no", "cancel", "stop"}
 
+# A clear new command heard during a confirmation question waits here; the main loop runs it next.
+pending: dict[str, Utterance] = {}
+
 
 def make_voice_confirm(source, threshold: float):
-    yn = Listener(source, grammar=sorted(YES | NO) + ["[unk]"], threshold=threshold,
-                  min_speech_ms=config.MIN_ANSWER_MS)
+    # The full recognizer, not a yes/no word list: a word list forces any sound onto "yes" or
+    # "no", so noise could approve. classify_answer accepts only a clear yes.
+    answers = Listener(source, threshold=threshold, min_speech_ms=config.MIN_ANSWER_MS)
 
     def ask(done: threading.Event):
         source.flush()
         while not done.is_set():
-            utt = yn.listen(done)
+            utt = answers.listen(done)
             if utt is None:
                 return None
-            if utt.text in YES:
+            kind, command = classify_answer(utt.text, (utt.speech_end - utt.speech_start) * 1000)
+            if kind == "yes":
                 return True
-            if utt.text in NO:
+            if kind == "no":
                 return False
+            if kind == "command":
+                print("  (new command during the question: dropping the pending action)")
+                pending["utt"] = Utterance(command, utt.speech_start, utt.speech_end, utt.final_time)
+                return False
+            print(f'  ("{utt.text}": not a clear yes, no or new command; nothing done. Please repeat.)')
         return None
     return ask
 
@@ -73,7 +83,9 @@ def handle(text: str, trace: Trace, planner: Planner, executor: Executor) -> Non
     trace.info["actions"] = actions
     if not actions:
         print("  (Gemini returned no usable action)")
-    trace.info["results"] = executor.run(actions, text, snap, frame, trace, shot)
+    # cancelled once a new command was heard during a question: the rest of this plan is dropped
+    trace.info["results"] = executor.run(actions, text, snap, frame, trace, shot,
+                                         cancelled=lambda: "utt" in pending)
 
 
 def finish(trace: Trace) -> None:
@@ -164,12 +176,17 @@ def main(argv=None) -> None:
             print(f"Ready (noise {noise:.0f}, threshold {threshold:.0f}). Speak a command. Esc stops everything.")
             try:
                 while True:
-                    source.flush()  # baseline: ignore anything said while busy
-                    utt = listener.listen(safety.stop)
+                    utt = pending.pop("utt", None)  # a new command given during a question runs next
+                    replaced_question = utt is not None
+                    if utt is None:
+                        source.flush()  # baseline: ignore anything said while busy
+                        utt = listener.listen(safety.stop)
                     if utt is None:
                         break
                     trace = Trace("sequential")
                     trace.info.update(input="mic", tag=args.tag)
+                    if replaced_question:
+                        trace.info["replaced_question"] = True
                     trace.mark("speech_end", utt.speech_end)
                     trace.mark("transcript_ready", utt.final_time)
                     handle(utt.text, trace, planner, executor)

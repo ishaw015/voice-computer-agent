@@ -375,3 +375,41 @@ For comparison, the benchmark medians without a search were 66 and 69 ms. With o
    - the VS Code window document: covered by the group "root";
    - the Claude Code panel document: covered by the group "Claude Code session".
    None has its own window handle, so this change did not cause it: the Chrome-app fallback does not cover them. The agent refuses to act on them.
+
+### 28. Cancelling: old Gemini streams kept running, and an old command could still act
+**Before (from the code audit):**
+- A cancelled Gemini request was only noticed when its next chunk arrived, so it kept streaming.
+- A new command waited at most 3 s for the old one, then started anyway.
+- The old command checked for cancel only between steps. A 3 s wait, an 8 s confirmation question, waiting for an app to open, or Start search (type, then Enter) could still finish after a newer command had started.
+
+**Fix:**
+- **Closing streams:** a hook on the Gemini client catches each response as it opens, and cancelling closes it at once.
+  - A request cancelled before sending is never sent (no quota).
+  - The trace records `response_open` (when the server starts replying).
+- **One command acting at a time:** a new command cancels the old one and closes its stream. It then waits until the old one can no longer act; the listener keeps listening meanwhile. If the old one has not stopped within 3 s (`PREVIOUS_JOB_STOP_S`), the new command is refused ("press Esc to stop everything").
+- **Stopping inside steps:** the old command now stops inside waits, confirmation questions, app-open waits and Start search. Start is closed again and Enter is never pressed. There is one last check just before every action.
+
+**Offline test (`tests/check_cancel.py`, local fake Gemini server, dummy key, 0 requests): 14/14.**
+- Stream cancelled mid-reply: closed 1 ms after cancel, server saw the hang-up 1 ms after, the 2nd action never arrived.
+- Cancelled before sending: no request reached the server.
+- Old command in a 3 s wait: stopped, its click never happened; the new command waited 49 ms, then acted.
+- Old stream still sending: closed 2 ms after the new command.
+- Speculative request whose words changed: closed 3 ms after the final transcript.
+- Old command stuck in a step that ignores cancel (simulated): the new command was refused, nothing clicked.
+- Open question cancelled at 500 ms: dropped, 560 ms total, nothing clicked.
+- 3 s wait cancelled at 300 ms: stopped at 378 ms.
+- Start search cancelled after typing: Enter never pressed, Start closed. Without a cancel (control), Enter is pressed.
+- Two first-run failures were in the tests, not the code: a fake script too short to detect the hang-up, and output lost by a fast exit. Both fixed.
+- The screenshot-click (13/13) and moved-target (10/10) tests still pass.
+
+**Live check (`tests/cancel_live.py`): 3 requests (usage 14 → 17 today), tag `cancel-live`.**
+
+| Check | Result |
+|---|---|
+| One request cancelled 334 ms after sending | Gemini's reply started at 1,018 ms, before any token; the stream was closed 3 ms later; no action got through |
+| "click save", then "click apply" 0.5 s later (buttons window) | the first reply started 464 ms after the second command and was closed 3 ms later with 0 actions; Apply clicked at 1,181 ms; only Apply was clicked |
+
+**Limits:**
+1. A request cannot be closed before the server starts replying. Nothing from it can act meanwhile, but the connection stays open until then. Live, the reply started about 1 s after sending (one measurement per case).
+2. Once a request is sent, cancelling does not save quota. Only requests cancelled before sending are saved.
+3. In the pipeline, speech during a confirmation question was always treated as the answer. A new command was met with "didn't catch yes or no", and the question timed out as a no after 8 s. See item 29.

@@ -34,7 +34,7 @@ from . import uia, watcher
 from .executor import Executor
 from .listener import Listener, MicSource, Utterance, WavSource, load_model
 from .planner import Planner, StreamHandle
-from .safety import Safety, Stopped
+from .safety import Safety, Stopped, classify_answer
 from .sequential import NO, YES
 from .timing import Trace, now
 
@@ -243,13 +243,26 @@ class Pipeline:
 
     # ------------------------------------------------ final transcript (main thread)
     def on_final(self, utt: Utterance, input_label: str | None = None):
-        if self.awaiting.is_set():
-            self.answers.put(utt.text)  # it is an answer to a question, not a command
-            return
+        replaced_question = False
+        if self.awaiting.is_set():  # a confirmation question is open
+            kind, command = classify_answer(utt.text, (utt.speech_end - utt.speech_start) * 1000)
+            if kind in ("yes", "no"):
+                self.answers.put(kind == "yes")
+                return
+            if kind == "unclear":
+                print(f'  ("{utt.text}": not a clear yes, no or new command; nothing done. Please repeat.)')
+                return
+            # A clear new command: the pending action is dropped (the newest instruction wins,
+            # below) and the new command runs with every normal check.
+            print("  (new command during the question: dropping the pending action)")
+            utt = Utterance(command, utt.speech_start, utt.speech_end, utt.final_time)
+            replaced_question = True
         text = utt.text.strip()
         trace = Trace("pipeline")
         trace.info.update(input=input_label or self.input_label, tag=self.tag, transcript=text,
                           fast_path_enabled=self.use_fast_path)
+        if replaced_question:
+            trace.info["replaced_question"] = True
         trace.mark("speech_end", utt.speech_end)
         trace.mark("transcript_ready", utt.final_time)
         self.last_trace = trace
@@ -369,14 +382,9 @@ class Pipeline:
         try:
             while not done.is_set():
                 try:
-                    words = set(self.answers.get(timeout=0.1).split())
+                    return self.answers.get(timeout=0.1)  # True / False, already classified in on_final
                 except queue.Empty:
                     continue
-                if words & (YES | {"go", "ahead"}) and not words & NO:
-                    return True
-                if words & NO:
-                    return False
-                print("  (didn't catch yes or no; please repeat)")
             return None
         finally:
             self.awaiting.clear()

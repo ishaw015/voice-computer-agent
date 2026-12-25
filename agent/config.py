@@ -28,7 +28,7 @@ MIN_ENERGY = 250             # ...and never quieter than this
 PRE_ROLL_MS = 300            # audio kept from just before speech starts
 END_SILENCE_MS = 350         # this much silence means "finished speaking"
 MIN_SPEECH_MS = 200          # shorter sounds are ignored (clicks, coughs)
-MIN_ANSWER_MS = 80           # yes/no answers: the word list already rejects noise
+MIN_ANSWER_MS = 80           # yes/no answers may be short; classify_answer rejects noise (a new command still needs MIN_SPEECH_MS)
 MAX_UTTERANCE_S = 12
 MIN_TRANSCRIPT_CHARS = 3     # shorter transcripts never reach Gemini
 
