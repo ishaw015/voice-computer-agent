@@ -5,7 +5,8 @@ import tkinter as tk
 
 root = tk.Tk()
 root.title(sys.argv[2] if len(sys.argv) > 2 else "No-name target test")
-root.geometry(f"520x320+{sys.argv[3] if len(sys.argv) > 3 else 300}+{sys.argv[4] if len(sys.argv) > 4 else 200}")
+size = sys.argv[5] if len(sys.argv) > 5 else "520x320"  # optional: a bigger window, e.g. 1200x780
+root.geometry(f"{size}+{sys.argv[3] if len(sys.argv) > 3 else 300}+{sys.argv[4] if len(sys.argv) > 4 else 200}")
 cv = tk.Canvas(root, bg="white", highlightthickness=0)
 cv.pack(fill="both", expand=True)
 shapes = {

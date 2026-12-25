@@ -155,7 +155,9 @@ class Request:
         self.image, self.shot = None, None
         if uia.needs_screenshot(snap):
             crop = frame.crop(*snap.rect) if snap.rect[2] > snap.rect[0] else frame
-            self.image, self.shot = crop.png(), (crop.left, crop.top, crop.width, crop.height)
+            small = crop.downscaled(config.SCREENSHOT_MAX_SIDE)  # what Gemini sees
+            self.image, self.shot = small.png(), (crop.left, crop.top, crop.width, crop.height)  # shot: real size
+            self.image_px = [small.width, small.height, crop.width, crop.height]
         self._stop = stop
         self._planner = planner
         self.thread = threading.Thread(target=self._run, daemon=True, name="request")
@@ -364,6 +366,7 @@ class Pipeline:
             trace.info["speculative"] = req.speculative
             if req.image:
                 trace.info["image_bytes"] = len(req.image)
+                trace.info["image_px"] = req.image_px
         print(trace.report() + f"  [{trace.info.get('path')}]")
         trace.save()
 

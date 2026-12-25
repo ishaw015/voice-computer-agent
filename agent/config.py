@@ -26,7 +26,7 @@ NOISE_PERCENTILE = 0.8       # use a loud-ish noise level, not the median
 NOISE_MULTIPLIER = 3.0       # speech = louder than 3x the room noise...
 MIN_ENERGY = 250             # ...and never quieter than this
 PRE_ROLL_MS = 300            # audio kept from just before speech starts
-END_SILENCE_MS = 350         # this much silence means "finished speaking"
+END_SILENCE_MS = 250         # this much silence means "finished speaking" (was 350: all 16 recordings gave identical transcripts at 250)
 MIN_SPEECH_MS = 200          # shorter sounds are ignored (clicks, coughs)
 MIN_ANSWER_MS = 80           # yes/no answers may be short; classify_answer rejects noise (a new command still needs MIN_SPEECH_MS)
 MAX_UTTERANCE_S = 12
@@ -40,6 +40,7 @@ UIA_TIME_BUDGET_S = 0.6      # stop walking the window's UI tree after this
 INCLUDE_TASKBAR = True
 TASKBAR_TIME_BUDGET_S = 0.2
 MIN_ELEMENTS_BEFORE_SCREENSHOT = 3   # fewer than this: send a screenshot too
+SCREENSHOT_MAX_SIDE = 768    # fallback screenshots are shrunk so their long side is at most this
 UIA_CALL_TIMEOUT_S = 2.0     # a target check that takes longer is treated as failed (refuse)
 RECT_TOLERANCE_PX = 3       # target may move this much and still count as unchanged
 PREVIOUS_JOB_STOP_S = 3.0   # a cancelled command must stop acting within this, or the new one is refused

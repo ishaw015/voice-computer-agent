@@ -74,8 +74,10 @@ def handle(text: str, trace: Trace, planner: Planner, executor: Executor) -> Non
     image, shot = None, None
     if uia.needs_screenshot(snap):
         crop = frame.crop(*snap.rect) if snap.rect[2] > snap.rect[0] else frame
-        image, shot = crop.png(), (crop.left, crop.top, crop.width, crop.height)
+        small = crop.downscaled(config.SCREENSHOT_MAX_SIDE)  # what Gemini sees
+        image, shot = small.png(), (crop.left, crop.top, crop.width, crop.height)  # shot: real screen size
         trace.info["image_bytes"] = len(image)
+        trace.info["image_px"] = [small.width, small.height, crop.width, crop.height]
 
     contents = planner.build_contents(text, snap, image)
     actions = planner.plan(contents, trace)

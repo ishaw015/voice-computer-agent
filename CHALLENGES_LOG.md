@@ -413,3 +413,104 @@ For comparison, the benchmark medians without a search were 66 and 69 ms. With o
 1. A request cannot be closed before the server starts replying. Nothing from it can act meanwhile, but the connection stays open until then. Live, the reply started about 1 s after sending (one measurement per case).
 2. Once a request is sent, cancelling does not save quota. Only requests cancelled before sending are saved.
 3. In the pipeline, speech during a confirmation question was always treated as the answer. A new command was met with "didn't catch yes or no", and the question timed out as a no after 8 s. See item 29.
+
+### 29. Speech during a confirmation question: new commands ignored, and noise could approve (sequential)
+**Problems:**
+- **Pipeline:** everything said during a question was treated as the answer. A new command got "didn't catch yes or no", and the question timed out as a no after 8 s. A change of mind needed "no" or Esc.
+- **Sequential:** answers were read with a recognizer limited to "yes", "no" and "unknown". That kind of recognizer forces any sound onto the closest allowed word, so noise could come out as "yes".
+
+**Fix (both versions, one shared rule: `classify_answer` in `agent/safety.py`):** each utterance heard during a question is one of:
+- **yes:** only yes-words ("yes", "yeah", "yep", "confirm", "go ahead", optionally "please"/"um"). This is the only thing that approves.
+- **no:** only no-words ("no", "nope", "cancel", "stop", "don't").
+- **new command:** at least 2 words, spoken for at least 200 ms, no yes-word. A leading "no" is dropped ("no, open calculator" → "open calculator"). The pending action is cancelled and the command runs through the normal path with every safety check. The trace marks it `replaced_question`.
+- **unclear:** everything else (noise, one odd word, "go" alone, "yes open notepad"). It approves nothing, starts nothing, and asks to repeat.
+
+The sequential version now reads answers with the full recognizer plus this rule. A command heard during a question is queued and runs right after.
+
+**Offline test (`tests/check_answers.py`, fake Gemini, 0 requests): 20/20.**
+- Classifier: 25 phrases as expected.
+- Real recordings of the user's commands were heard as "open calculated", "open not bad" and "minimised this window": all counted as commands.
+- A synthetic noise burst produced nothing.
+- Synthetic-voice "yes" → yes, "no" → no.
+- Pipeline:
+  - clear yes → Delete file clicked;
+  - clear no, "the", "yes open notepad", "go", or a 150 ms two-word sound → nothing clicked and no extra Gemini request;
+  - clear new command, or "no, <command>" → pending Delete dropped, the new command clicked Apply.
+- Sequential:
+  - command recording → answer no, command queued;
+  - noise → nothing;
+  - yes → yes, no → no.
+
+The other suites still pass: cancel 14/14 (twice), moved target 10/10, screenshot click 13/13.
+
+**Test fault found on the way:** C3 in `tests/check_cancel.py` (Start search cancelled after typing) failed once.
+- The cancel timer started before the test took its UI snapshot. That snapshot ran slow, so the cancel arrived before typing instead of after.
+- The agent still behaved safely: nothing typed, Enter not pressed, Start closed again.
+- Fixed by taking the snapshot before starting the timer. C3 passed in both reruns.
+- B6 in the same file was renamed to match the new rule. Its test utterances have no speech length, so they count as unclear.
+
+**Limits:**
+1. **Yes/no were tested only with synthetic audio, not the user's voice.** Whether the full recognizer catches the user's spoken "yes" and "no" is untested (item 15 shows answers were a problem for this voice before). It needs a live mic test with the user.
+2. **Noise that the recognizer turns into 2+ words lasting at least 200 ms counts as a command.** The pending action is cancelled (the safe direction), but the words go to Gemini under the normal checks. That costs a request, and Gemini may answer "none".
+3. **Clear speech that is not a command** (e.g. "what was that") also counts as a new command and goes to Gemini.
+
+### 30. Prompt caching cannot work on this model and tier
+**Evidence (official Gemini docs, read 2026-12-25):** `ai.google.dev/gemini-api/docs/caching` and `/pricing` redirected to the same paths on `aistudio.google.com`.
+- **Explicit caching** (`cachedContents`): the pricing table for `gemini-3.5-flash-lite` lists "Context caching price": Free Tier **"Not available"**; paid tier $0.03 plus $1.00 per million tokens per hour of storage.
+- **Implicit caching** is automatic ("enabled by default on all Gemini 2.5 and newer models"), but "Requests need at least 4,096 input tokens on Gemini 4 and Gemini 3 models".
+  - Our logged prompts: median **1,461** input tokens, 2,535 with a screenshot, so implicit caching cannot trigger.
+  - Caveat: Flash-Lite is not named in that table, so 4,096 for 3.5 Flash-Lite is an inference from the general sentence.
+  - Padding prompts up to 4,096 tokens would make every request larger and slower, which defeats the purpose.
+
+**Change:** the cached-token count Gemini reports (`usage_metadata.cached_content_token_count`) is now logged as `tokens.cached`, so any hit would show.
+
+**Offline test:** `tests/check_cached_tokens.py`, fake server reporting 4,096 cached tokens and then none: **2/2**.
+
+### 31. Fallback screenshots are now shrunk before sending
+**Change:**
+- The long side is capped at 768 px (`SCREENSHOT_MAX_SIDE`), keeping every n-th pixel of every n-th row. That is fast in plain Python; Pillow and numpy are not installed.
+- Click coordinates (0–1000) are still converted with the original screen size.
+- Traces log `image_px` (sent size and real size).
+
+**Offline clicks** (`tests/check_downscale.py`, shapes located in the small image as Gemini would see it): **6/6** landed, in a 670×449 window (not shrunk) and a 1520×1005 window (sent as 760×503).
+
+**Size and time** (median of 15 runs; PNG level 1):
+
+| Screenshot | Original encode | Resize + encode | Difference | Bytes before → after |
+|---|---|---|---|---|
+| 670×449 | 11.9 ms | 0.0 + 12.0 ms (no resize) | −0.3 ms | unchanged |
+| 1520×1005 | 59.0 ms | 11.9 + 18.4 ms | −31.5 ms | 188,071 → 63,730 |
+| 1920×1080 | 77.6 ms | 7.7 + 10.5 ms | −60.1 ms | 256,284 → 44,179 |
+
+Byte counts depend on what is on screen. In an earlier run of the click test, the 1520×1005 window gave 72,881 → 23,393 bytes and the full screen 156,337 → 25,989.
+
+**Kept:** shrinking makes the command faster, not slower, and the clicks still land.
+
+**Caveats:**
+- No blending, so small text gets harder to read.
+- How accurately Gemini points in a shrunk, busy window is untested (it needs a live call).
+- The shorter upload was not measured.
+
+### 32. Offline tests for back pressure and for no Gemini calls during silence
+`tests/check_backpressure_silence.py` (fake Gemini counts requests; 0 real requests): **7/7**.
+- **Watcher:** 5 grabs in 3 s, 1 frame held, latest snapshot 417 ms old.
+- **Burst of 5 commands 150 ms apart:** only the newest acted, never two acting at once, and the 4 older streams were closed early.
+- **Speech recognition speed:** 104.0 s of audio (the 16 recordings plus silence) in 19.9 s = 5.2× real time, so microphone audio cannot back up.
+- **Silence:** 10 s of quiet room noise, a 150 ms click and a 400 ms noise burst caused 0 Gemini requests and 0 utterances.
+- **Control:** a real command recording did reach Gemini.
+
+**Findings:**
+1. The 5-command burst still sent **5 requests**. Each final transcript starts its own request, and cancelling does not refund quota.
+2. The control recording cost **2 requests**: the known wasted speculative request (partial "opens i") plus the final one.
+
+### 33. End-of-speech silence shortened from 350 to 250 ms
+**Test (offline, no Gemini):** the 16 benchmark recordings were decoded at both settings with the same recognizer.
+- All 16 transcripts were identical.
+- None was split into two utterances.
+- Word error against the spoken phrase was unchanged for every recording.
+- So no transcript got worse, and 250 ms was kept (`END_SILENCE_MS`).
+
+**Caveats:**
+- The recordings are short commands without pauses inside them. A longer sentence with a pause in the middle may now be cut sooner.
+- The expected gain is about 100 ms per command, by design; it has not been measured in a timed run.
+- All benchmark numbers before this change were measured at 350 ms.

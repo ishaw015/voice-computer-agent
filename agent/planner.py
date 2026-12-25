@@ -203,9 +203,13 @@ class Planner:
                     trace.info.setdefault("cancelled", "while streaming")
                     trace.mark("cancelled")
             if trace and usage is not None:
+                # cached: tokens served from Gemini's implicit cache. Explicit caching is "Not
+                # available" on the free tier for this model, and implicit caching needs a prompt of
+                # 4,096+ tokens (ours are ~1,500), so this is expected to stay 0/None.
                 trace.info["tokens"] = {"in": usage.prompt_token_count,
                                         "out": usage.candidates_token_count,
-                                        "thinking": usage.thoughts_token_count}
+                                        "thinking": usage.thoughts_token_count,
+                                        "cached": usage.cached_content_token_count}
 
     def plan(self, contents: list, trace: Trace | None = None) -> list[dict]:
         """Baseline: wait for the whole answer."""

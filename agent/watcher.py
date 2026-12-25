@@ -6,6 +6,7 @@ The sequential baseline grabs one frame per command. The concurrent pipeline
 from __future__ import annotations
 
 import threading
+from array import array
 from dataclasses import dataclass
 
 import mss
@@ -44,6 +45,22 @@ class Frame:
             start = (y * self.width + (left - self.left)) * 4
             out += self.raw[start:start + w * 4]
         return Frame(bytes(out), left, top, w, h, self.t)
+
+    def downscaled(self, max_side: int) -> "Frame":
+        """Smaller copy whose long side is at most max_side: keeps every n-th pixel of every
+        n-th row (n a whole number, so no blending; fast without numpy or Pillow).
+        Only for the image sent to Gemini: left/top stay those of the original crop, and click
+        coordinates (0-1000) are converted with the ORIGINAL size."""
+        n = -(-max(self.width, self.height) // max_side)  # ceil
+        if n <= 1:
+            return self
+        px = array("I")
+        px.frombytes(self.raw)  # one 32-bit number per BGRA pixel
+        out = array("I")
+        for y in range(0, self.height, n):
+            out.extend(px[y * self.width:(y + 1) * self.width:n])
+        w, h = -(-self.width // n), -(-self.height // n)
+        return Frame(out.tobytes(), self.left, self.top, w, h, self.t)
 
     def png(self, level: int = 1) -> bytes:
         rgb = bytearray(self.width * self.height * 3)

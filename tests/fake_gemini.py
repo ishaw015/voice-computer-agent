@@ -4,6 +4,7 @@ Each request's reply follows a script chosen from the prompt text. A script is a
     ("headers_after", s)  wait s seconds before sending the response headers
     ("line", text)        send one streamed chunk whose text is `text`
     ("pause", s)          wait s seconds
+    ("usage", dict)       extra usageMetadata fields for the chunks that follow (e.g. cachedContentTokenCount)
 While waiting, the server watches its socket, so it records the moment the client hangs up."""
 from __future__ import annotations
 
@@ -44,9 +45,12 @@ class FakeGemini:
                          "lines_sent": 0, "hung_up": None, "finished": None}
                 with fake._lock:
                     fake.log.append(entry)
+                usage = {"promptTokenCount": 10, "candidatesTokenCount": 3, "totalTokenCount": 13}
                 try:
                     for kind, val in steps:
-                        if kind == "headers_after":
+                        if kind == "usage":
+                            usage = {**usage, **val}
+                        elif kind == "headers_after":
                             if fake._wait(self.connection, val, entry):
                                 return
                             self.send_response(200)
@@ -60,8 +64,7 @@ class FakeGemini:
                                 return
                         elif kind == "line":
                             chunk = {"candidates": [{"content": {"role": "model", "parts": [{"text": val}]}}],
-                                     "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 3,
-                                                       "totalTokenCount": 13}}
+                                     "usageMetadata": usage}
                             self.wfile.write(f"data: {json.dumps(chunk)}\r\n\r\n".encode())
                             self.wfile.flush()
                             entry["lines_sent"] += 1
