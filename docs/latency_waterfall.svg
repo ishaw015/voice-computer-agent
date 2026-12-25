@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1100" height="660" viewBox="0 0 1100 660" font-family="system-ui,-apple-system,Segoe UI,sans-serif">
 <rect width="1100" height="660" fill="#ffffff"/>
 <text x="24" y="36" font-size="20" font-weight="600" fill="#191919">Where the time goes: end of speech → first correct action</text>
-<text x="24" y="60" font-size="13" fill="#666666">Median of each logged timestamp, successful runs without a "Did you mean" question. Run bench-20261224-215011 (16 recordings × 3 versions, WAV playback; live mic adds ≈50 ms).</text>
+<text x="24" y="60" font-size="13" fill="#666666">Median of each logged timestamp, successful runs without a "Did you mean" question. Run bench-20261225-143224 + -144248 (final code). WAV playback; a live mic adds ≈50 ms.</text>
 <rect x="24" y="80" width="14" height="14" rx="3" fill="#257de0"/>
 <text x="44" y="92" font-size="13" fill="#191919">Silence wait + speech-to-text</text>
 <rect x="277.9" y="80" width="14" height="14" rx="3" fill="#f47230"/>
@@ -30,42 +30,42 @@
 <text x="866" y="126" font-size="12" font-weight="600" fill="#666666">median · worst · runs</text>
 <text x="216" y="158" font-size="14" font-weight="600" fill="#191919" text-anchor="end">Sequential</text>
 <text x="216" y="175" font-size="12" fill="#666666" text-anchor="end">Gemini path</text>
-<rect x="231.0" y="146.0" width="43.5" height="22" rx="2" fill="#257de0"/>
-<rect x="276.5" y="146.0" width="19.6" height="22" rx="2" fill="#f47230"/>
-<rect x="298.2" y="146.0" width="446.8" height="22" rx="2" fill="#00b894"/>
-<rect x="747.0" y="146.0" width="4.8" height="22" rx="2" fill="#f2a600"/>
-<text x="230.0" y="183" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 441 · prep 209 · Gemini wait 4,344 · act 66 ms</text>
-<text x="866" y="162" font-size="13" fill="#191919"><tspan font-weight="600">5,060 ms</tspan><tspan fill="#666666"> · 16,653 · n=13</tspan></text>
+<rect x="231.0" y="146.0" width="34.6" height="22" rx="2" fill="#257de0"/>
+<rect x="267.6" y="146.0" width="30.8" height="22" rx="2" fill="#f47230"/>
+<rect x="300.4" y="146.0" width="263.7" height="22" rx="2" fill="#00b894"/>
+<rect x="566.1" y="146.0" width="1.5" height="22" rx="2" fill="#f2a600"/>
+<text x="230.0" y="183" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 354 · prep 317 · Gemini wait 2,571 · act 3 ms</text>
+<text x="866" y="162" font-size="13" fill="#191919"><tspan font-weight="600">3,246 ms</tspan><tspan fill="#666666"> · 4,410 · n=10</tspan></text>
 <text x="216" y="236" font-size="14" font-weight="600" fill="#191919" text-anchor="end">Pipeline</text>
 <text x="216" y="253" font-size="12" fill="#666666" text-anchor="end">Gemini, final transcript</text>
-<rect x="231.0" y="224.0" width="42.0" height="22" rx="2" fill="#257de0"/>
-<rect x="275.0" y="224.0" width="1.5" height="22" rx="2" fill="#f47230"/>
-<rect x="276.5" y="224.0" width="497.3" height="22" rx="2" fill="#00b894"/>
-<rect x="775.7" y="224.0" width="5.2" height="22" rx="2" fill="#f2a600"/>
-<text x="230.0" y="261" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 426 · prep 14 · Gemini wait 4,832 · act 69 ms</text>
-<text x="866" y="240" font-size="13" fill="#191919"><tspan font-weight="600">5,341 ms</tspan><tspan fill="#666666"> · 6,778 · n=10</tspan></text>
+<rect x="231.0" y="224.0" width="27.4" height="22" rx="2" fill="#257de0"/>
+<rect x="260.4" y="224.0" width="1.5" height="22" rx="2" fill="#f47230"/>
+<rect x="263.3" y="224.0" width="162.5" height="22" rx="2" fill="#00b894"/>
+<rect x="427.8" y="224.0" width="75.0" height="22" rx="2" fill="#f2a600"/>
+<text x="230.0" y="261" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 284 · prep 28 · Gemini wait 1,592 · act 745 ms</text>
+<text x="866" y="240" font-size="13" fill="#191919"><tspan font-weight="600">2,650 ms</tspan><tspan fill="#666666"> · 6,808 · n=8</tspan></text>
 <text x="216" y="314" font-size="14" font-weight="600" fill="#191919" text-anchor="end">Pipeline</text>
 <text x="216" y="331" font-size="12" fill="#666666" text-anchor="end">Gemini, speculative (reused)</text>
-<rect x="231.0" y="302.0" width="41.5" height="10.0" rx="2" fill="#257de0"/>
-<rect x="253.2" y="314.0" width="471.9" height="10.0" rx="2" fill="#00b894"/>
-<rect x="727.1" y="314.0" width="1.5" height="10.0" rx="2" fill="#f2a600"/>
-<text x="252.2" y="339" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">request sent at 215 ms, before the transcript was final (421 ms) · Gemini wait 4,586 ms</text>
-<text x="866" y="318" font-size="13" fill="#191919"><tspan font-weight="600">4,802 ms</tspan><tspan fill="#666666"> · 5,214 · n=3</tspan></text>
+<rect x="231.0" y="302.0" width="29.2" height="10.0" rx="2" fill="#257de0"/>
+<rect x="254.8" y="314.0" width="164.0" height="10.0" rx="2" fill="#00b894"/>
+<rect x="420.9" y="314.0" width="1.5" height="10.0" rx="2" fill="#f2a600"/>
+<text x="253.8" y="339" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">request sent at 230 ms, before the transcript was final (302 ms) · Gemini wait 1,607 ms</text>
+<text x="866" y="318" font-size="13" fill="#191919"><tspan font-weight="600">1,862 ms</tspan><tspan fill="#666666"> · 3,571 · n=3</tspan></text>
 <text x="216" y="392" font-size="14" font-weight="600" fill="#191919" text-anchor="end">Pipeline + fast path</text>
 <text x="216" y="409" font-size="12" fill="#666666" text-anchor="end">Gemini, final transcript</text>
-<rect x="231.0" y="380.0" width="41.7" height="22" rx="2" fill="#257de0"/>
-<rect x="274.7" y="380.0" width="1.5" height="22" rx="2" fill="#f47230"/>
-<rect x="276.4" y="380.0" width="520.8" height="22" rx="2" fill="#00b894"/>
-<rect x="799.2" y="380.0" width="41.3" height="22" rx="2" fill="#f2a600"/>
-<text x="230.0" y="417" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 423 · prep 16 · Gemini wait 5,060 · act 419 ms</text>
-<text x="866" y="396" font-size="13" fill="#191919"><tspan font-weight="600">5,918 ms</tspan><tspan fill="#666666"> · 9,523 · n=4</tspan></text>
+<rect x="231.0" y="380.0" width="28.5" height="22" rx="2" fill="#257de0"/>
+<rect x="261.5" y="380.0" width="1.5" height="22" rx="2" fill="#f47230"/>
+<rect x="264.8" y="380.0" width="215.1" height="22" rx="2" fill="#00b894"/>
+<rect x="481.9" y="380.0" width="3.5" height="22" rx="2" fill="#f2a600"/>
+<text x="230.0" y="417" font-size="11.5" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 295 · prep 32 · Gemini wait 2,101 · act 54 ms</text>
+<text x="866" y="396" font-size="13" fill="#191919"><tspan font-weight="600">2,482 ms</tspan><tspan fill="#666666"> · 4,131 · n=6</tspan></text>
 <text x="216" y="470" font-size="14" font-weight="600" fill="#191919" text-anchor="end">Pipeline + fast path</text>
 <text x="216" y="487" font-size="12" fill="#666666" text-anchor="end">local fast path</text>
-<rect x="231.0" y="458.0" width="41.6" height="22" rx="2" fill="#257de0"/>
-<rect x="274.6" y="458.0" width="1.5" height="22" rx="2" fill="#f2a600"/>
-<text x="282.2" y="474" font-size="12" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 422 ms + local match &amp; act 6 ms</text>
-<text x="866" y="474" font-size="13" fill="#191919"><tspan font-weight="600">428 ms</tspan><tspan fill="#666666"> · 450 · n=9</tspan></text>
-<text x="24" y="592" font-size="11.5" fill="#666666">Source: bench/results/bench-20261224-215011.jsonl + per-command traces (sequential-20261224.jsonl, pipeline-20261224.jsonl). No simulated values.</text>
-<text x="24" y="610" font-size="11.5" fill="#666666">Segments are differences between medians of each timestamp, so they show typical shape, not one run. Worst cases (right column) exceed the 6 s axis for some rows.</text>
-<text x="24" y="628" font-size="11.5" fill="#666666">Excluded: open_calculator_1 (failed in all versions), runs with a &quot;Did you mean&quot; question, and delete runs (correctly refused, no action to time).</text>
+<rect x="231.0" y="458.0" width="28.2" height="22" rx="2" fill="#257de0"/>
+<rect x="261.2" y="458.0" width="1.5" height="22" rx="2" fill="#f2a600"/>
+<text x="271.3" y="474" font-size="12" fill="#666666" stroke="#ffffff" stroke-width="4" paint-order="stroke">transcript 292 ms + local match &amp; act 30 ms</text>
+<text x="866" y="474" font-size="13" fill="#191919"><tspan font-weight="600">322 ms</tspan><tspan fill="#666666"> · 337 · n=6</tspan></text>
+<text x="24" y="592" font-size="11.5" fill="#666666">Source: bench/results/bench-20261225-143224.jsonl (part 1) and bench-20261225-144248.jsonl (part 2) + per-command traces (sequential-/pipeline-20261225.jsonl). No simulated values.</text>
+<text x="24" y="610" font-size="11.5" fill="#666666">Segments are differences between medians of each timestamp, so they show typical shape, not one run. Worst cases (right column) may exceed the 6 s axis.</text>
+<text x="24" y="628" font-size="11.5" fill="#666666">Excluded: failed runs, runs with a “Did you mean” question, and delete runs (correctly refused, no action to time). Every run is listed in BENCHMARKS.md.</text>
 </svg>

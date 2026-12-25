@@ -2,6 +2,7 @@
 
     .venv\\Scripts\\python bench\\record_tasks.py            # all tasks, 2 takes each
     .venv\\Scripts\\python bench\\record_tasks.py --takes 1 --only open_notepad
+    .venv\\Scripts\\python bench\\record_tasks.py --takes 1 --tasks tests\\fastpath_voice_phrases.json
 
 Files go to bench\\audio\\<id>_<take>.wav (git-ignored: they are your voice).
 Each file starts with 1 s of silence: the agent measures room noise from it.
@@ -56,8 +57,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--takes", type=int, default=2)
     p.add_argument("--only", nargs="*", help="task ids to record")
+    p.add_argument("--tasks", default=str(ROOT / "bench" / "tasks.json"),
+                   help="JSON list of {id, say}; e.g. tests/fastpath_voice_phrases.json")
     args = p.parse_args()
-    tasks = json.loads((ROOT / "bench" / "tasks.json").read_text())
+    tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
     if args.only:
         tasks = [t for t in tasks if t["id"] in args.only]
     AUDIO.mkdir(parents=True, exist_ok=True)

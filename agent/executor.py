@@ -426,7 +426,7 @@ class Executor:
         elif a == "key":
             pyautogui.hotkey(*_keys(act.get("keys", "")))
         elif a == "open":
-            self._open_app(str(act.get("app", "")))
+            self._open_app(str(act.get("app", "")), act.get("_shortcut"))
         elif a == "scroll":
             if el is not None:
                 pyautogui.moveTo(*el.center)
@@ -438,11 +438,18 @@ class Executor:
         else:
             raise ActionError(f"unknown action '{a}'")
 
-    def _open_app(self, name: str):
+    def _open_app(self, name: str, shortcut: str | None = None):
         if not name.strip():
             raise ActionError("no app name")
         before_handle = uia.foreground_hwnd()
         target = config.LAUNCH.get(" ".join(name.lower().split()))
+        if shortcut is not None:
+            # Only a Start-menu shortcut the local fast path chose from its safe list (never one
+            # named uninstall/remove/reset/repair...). Any other path is refused.
+            from agent import fastpath
+            if fastpath.shortcut_path(name) != shortcut:
+                raise ActionError("shortcut is not in the local safe list; not opened")
+            target = shortcut
         launched = False
         if target:  # known app: start it directly, no keystrokes at all
             try:

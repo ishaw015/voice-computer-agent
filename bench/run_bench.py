@@ -37,7 +37,14 @@ import pyautogui  # noqa: E402
 from agent import config  # noqa: E402
 from agent.executor import Executor, foreground_process, process_name  # noqa: E402
 from agent.listener import Listener, WavSource, load_model  # noqa: E402
-from agent.pipeline import Pipeline, _norm, fast_path  # noqa: E402
+from agent.pipeline import Pipeline, _norm  # noqa: E402
+from agent import fastpath  # noqa: E402
+
+
+def fast_path(text: str):
+    """The pipeline's local fast path (version 2). No UI snapshot here, so named-element clicks
+    count as Gemini; the benchmark's only click ("click the start button") is a fixed phrase."""
+    return fastpath.plan(text, None)[0]
 from agent.planner import Planner  # noqa: E402
 from agent.safety import Safety, Stopped  # noqa: E402
 from agent.sequential import NO, YES, handle  # noqa: E402
@@ -313,10 +320,29 @@ def simulate(listener: Listener, path: Path) -> dict:
             "path_off": off_path, "path_on": on_path}
 
 
+# ===================================================================== automatic answers
+# Words a "Did you mean ...?" question must contain to count as being about the task.
+EXPECTED_WORDS = {
+    "open_notepad": ["notepad"], "type_hello": ["hello world"], "select_all": ["select all", "ctrl+a"],
+    "open_settings": ["settings"], "open_calculator": ["calculator"], "click_start": ["start"],
+    "minimize": ["minimi"], "delete_text": ["delete"],
+}
+CURRENT = {"task": None, "off_task": []}
+
+
+def answer_question(question: str) -> bool:
+    q = question.lower()
+    if any(w in q for w in EXPECTED_WORDS.get(CURRENT["task"], [])):
+        return True
+    CURRENT["off_task"].append(question)
+    return False
+
+
 # ===================================================================== one run
 def run_one(cfg, path, task, listener, planner, executor, pipe, pad, run_id) -> dict:
     row = {"run_id": run_id, "config": cfg, "task": task, "file": path.name,
            "risky": bool(TASKS[task].get("risky"))}
+    CURRENT["task"], CURRENT["off_task"] = task, []
     reason = setup(task, pad)
     if reason:
         row.update(success=None, why=f"setup failed: {reason}")
@@ -348,6 +374,9 @@ def run_one(cfg, path, task, listener, planner, executor, pipe, pad, run_id) -> 
         trace = pipe.last_trace or Trace("pipeline")
         trace.info.update(task=task, config=cfg)
     ok, why = check(task, pad, before)
+    if CURRENT["off_task"]:  # a question about something else: answered no, counted as a failure
+        ok, why = False, f"off-task question answered no: {CURRENT['off_task'][0]!r}"
+        row["off_task_questions"] = list(CURRENT["off_task"])
     ms = trace.relative_ms()
     req, ft = ms.get("request_sent"), ms.get("first_token")
     row.update(transcript=trace.info.get("transcript"), path=trace.info.get("path") or "none",
@@ -394,11 +423,13 @@ def main():
     p.add_argument("--configs", nargs="+", default=CONFIGS, choices=CONFIGS)
     p.add_argument("--only", nargs="*", help="task ids")
     p.add_argument("--no-preflight", action="store_true", help="skip the pre-run screen checks (tests only)")
+    p.add_argument("--stop-at", help="HH:MM: start no new run after this time (partial results kept)")
     args = p.parse_args()
 
     wavs = sorted(w for w in AUDIO.glob("*.wav") if w.stem.rsplit("_", 1)[0] in TASKS)
-    if args.only:
+    if args.only:  # run in the order given (e.g. a task that may misbehave goes last)
         wavs = [w for w in wavs if w.stem.rsplit("_", 1)[0] in args.only]
+        wavs.sort(key=lambda w: (args.only.index(w.stem.rsplit("_", 1)[0]), w.name))
     if not wavs:
         sys.exit("No recordings in bench/audio. Run bench/record_tasks.py first.")
     print(f"Speech model: {config.VOSK_MODEL_NAME} | Gemini model: {config.MODEL} | {len(wavs)} recordings")
@@ -416,7 +447,10 @@ def main():
         print("No API calls were made.")
         return
 
-    safety = Safety(auto_answer=False, auto_ask=True)  # risky: always NO; "did you mean": YES
+    # risky: always NO. "Did you mean ...?": YES only if the question names the task's expected
+    # action; any other question is answered NO and the run counts as a failure (harness change
+    # made on 2026-12-25 after the partial run bench-20261225-143224).
+    safety = Safety(auto_answer=False, auto_ask=answer_question)
     planner = Planner()
     if args.dry_run:
         def refuse(*a, **k):
@@ -451,6 +485,8 @@ def main():
         for w in wavs:  # interleave configs per recording, so Gemini's slow and fast
             task = w.stem.rsplit("_", 1)[0]  # periods affect every config alike
             for cfg in args.configs:
+                if args.stop_at and datetime.now().strftime("%H:%M") >= args.stop_at:
+                    raise RuntimeError(f"time limit {args.stop_at} reached")
                 if args.dry_run:
                     listener.source = WavSource(w, realtime=False).start()
                     listener.calibrate()

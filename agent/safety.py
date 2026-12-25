@@ -93,6 +93,8 @@ class Safety:
         auto = self.auto_ask if kind == "ask" else self.auto_answer
         if kind == "ask" and auto is None:
             auto = self.auto_answer
+        if callable(auto):  # benchmark: decide per question (yes only if it is about the task)
+            auto = bool(auto(what))
         if auto is not None:
             print(f"  (automatic answer: {'yes' if auto else 'no'})")
             return auto

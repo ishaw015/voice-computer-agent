@@ -514,3 +514,169 @@ Byte counts depend on what is on screen. In an earlier run of the click test, th
 - The recordings are short commands without pauses inside them. A longer sentence with a pause in the middle may now be cut sooner.
 - The expected gain is about 100 ms per command, by design; it has not been measured in a timed run.
 - All benchmark numbers before this change were measured at 350 ms.
+
+### 34. A general local fast path (version 2), and why version 1 is not a safe fallback
+**What was built** (`agent/fastpath.py`, pipeline only; the sequential baseline never uses it):
+- It parses the final transcript only and handles these commands:
+  - open/launch/start/run an app;
+  - click a named element in the current UI snapshot;
+  - scroll, page up/down, key combinations ("press control s"), type;
+  - the fixed version 1 phrases (copy, undo, ...), now matched exactly, not fuzzily.
+- It hands over to Gemini for:
+  - "and"/"then", pronouns, positions, ordinals, leftover words;
+  - risky words, closing words and closing keys (Alt+F4, Ctrl+W);
+  - duplicate names, unnamed elements, a cut-short snapshot;
+  - weak or close matches.
+- Every action it plans still goes through the same executor, so every existing safety check applies.
+- **Start-menu shortcuts:** names are read from disk at start-up. Names containing uninstall, remove, reset, repair (or other destructive words) and terminal-like names are never opened locally. The executor opens a shortcut file only if its path is on that safe list.
+- **Thresholds,** fixed before any test ran:
+  - a near-miss name needs a similarity of at least 0.85, and must beat any different runner-up by 0.10;
+  - this is stricter than the 0.80 first planned, because "teams" scores exactly 0.80 against "steam".
+
+**Not independent:** I (Claude) wrote both the fast-path rules and all 150 test phrases. So the held-back half is not a fully independent test. The user's own voice phrases (test c) are the more independent test.
+
+**Results, offline (0 Gemini requests), 25 Dec 2026:**
+- **Test a, frozen phrases** (`tests/fastpath_phrases.json`, made-up screen and Start menu):
+  - **build half:** 75 phrases. 50 correct local actions, 25 correct hand-overs, 0 missed, **0 wrong**. One bug was fixed before the first run, found by reading the code: "copy that" was handed over because "that" counts as a context word.
+  - **held-back half, first run:** 75 phrases. 44 correct local actions, 31 correct hand-overs, 0 missed, **0 wrong**.
+- **Test b, real windows** (`tests/check_fastpath_windows.py`): **8/8**.
+  - A named button was clicked.
+  - With both Apply buttons visible, it handed over.
+  - "Delete file" was handed over.
+  - A hidden Save button was never clicked.
+  - An unnamed box was never matched.
+  - In the default test window, the hidden second Apply was not in the snapshot, so the one visible Apply was clicked, which is correct.
+  - Match-only check: "click <name>" was tried for every named element of Settings and of File Explorer, both with the taskbar. Result: 0 wrong.
+  - **Limitation:** both snapshots were cut short by the 0.6 s walk budget (52 and 31 elements). Version 2 then hands almost every click in those apps to Gemini (103 and 61 hand-overs).
+- **Existing offline tests:** 72/72 still pass.
+
+**The 16 benchmark recordings,** decoded offline (a check of the decoding, not test c):
+- **Wrong actions:** none from either version.
+- **Handled locally:** version 2 did 6 of 16, against 9 for version 1. Version 2 sends the misheard "open not bad" (twice) and "open calculated" to Gemini, where version 1 guessed Notepad and Calculator.
+
+**Change tried after that, prompted by the user's benchmark recordings:** version 1 first, then version 2 for whatever version 1 declines, with the same safety pre-checks. **The held-back half was rerun after this change, so it was no longer a first-time result.**
+- Build half: **3 wrong.** Held-back half: **2 wrong.**
+- Cause: version 1's fuzzy phrase match scores "click the save button", "click the cancel button", "press the browse button", "click the second button" and "click the search button" at 0.80 or more against "click/press the start button", and presses the Windows key.
+- **Undone,** as required for any wrong action.
+- After the undo, the build half, the held-back half and all 72 offline tests were rerun, with the same results as above (0 wrong).
+
+**Finding:** version 1 on its own has this fault. The benchmark never said "click the … button" except for Start, so the fault never showed there. This means falling back to version 1 is not a safe fallback without fixing it first.
+
+**Still open at the time:** test c (see item 37). `bench/run_bench.py --estimate` was then switched to version 2's rules (item 38).
+
+### 35. Latency probe: what drives Gemini's first-token time
+**Run `probe-20261225-132643`** (`tests/latency_probe.py 5`, 20 requests, all succeeded).
+- The same model was sent 4 versions of a request, 5 rounds each.
+- The versions alternate within each round, so slow periods at the server hit all four alike.
+
+| Version | Sent | Median first token | Fastest – slowest |
+|---|---|---|---|
+| A: minimal | 5 input tokens (reply 88–140 tokens) | 3,524 ms | 1,692 – 3,949 ms |
+| B: real agent prompt, text only | 1,447 tokens, minimal thinking | 3,889 ms | 774 – 5,567 ms |
+| C: real prompt + screenshot | 2,559 tokens (image 389×234, 4,793 bytes) | 1,690 ms | 1,264 – 8,179 ms |
+| D: real prompt, default thinking | 1,447 tokens | 2,410 ms | 721 – 3,193 ms |
+
+**Reading the results:**
+- **Reply start:** the reply started within 1–2 ms of the first token in every version. The server sends nothing until the first token is ready.
+- **Spread versus differences:** the spread inside each version is larger than the differences between versions. The 5-token prompt was not faster than the full prompt, and the screenshot version had the lowest median.
+- **Conclusion:** prompt size, the image and the thinking setting do not explain the wait; the server-side wait dominates. This agrees with item 16.
+- **What helps:** only avoiding Gemini (local fast path) or overlapping the wait with speech (speculation).
+
+**Caveats:** 5 requests per version, one time of day, free tier. D's lower median is not a reliable difference at this sample size.
+
+### 36. Benchmark `bench-20261225-125516` (code after items 26–33, before the version 2 fast path)
+- **Requests:** 52 Gemini requests.
+- **Screenshots:** every Gemini request carried a screenshot. The benchmark pad (a Tk window) shows 0 UI Automation content elements, so item 26's fallback always triggers there. Median input: 2,536 tokens.
+- **Success:** sequential 14/16, pipeline 15/16, pipeline+fast 15/16.
+- **Failures:**
+  - sequential open_calculator_1: Gemini returned only the question "Did you mean open Command Prompt?";
+  - sequential and pipeline type_hello_2: the screenshot click was declined by the automatic answer;
+  - pipeline+fast open_calculator_1: the terminal confirmation was declined.
+- **Medians** (successful runs without a question), with the previous run `bench-20261224-215011` in brackets:
+
+| | Sequential | Pipeline | Pipeline+fast, Gemini | Pipeline+fast, local |
+|---|---|---|---|---|
+| Transcript ready | 324 [441] | 287 [425] | 286 [423] | 284 [422] |
+| Gemini wait | 2,021 [4,354] | 2,113 [4,723] | 1,673 [5,088] | – |
+| First action | 2,803 [5,060] | 2,530 [5,214] | 2,084 [5,918] | **306 [428]** |
+| Worst first action | 9,378 [16,653] | 3,820 [6,778] | 3,032 [9,523] | 338 [450] |
+
+- **Transcript:** about 140 ms earlier than in the previous run, which fits the 250 ms end-of-speech setting (item 33).
+- **Gemini wait:** it halved, but our code did not change that step. Server variation (items 16, 35) is the likely cause.
+- **Caching:** cached tokens were None in every row (item 30).
+
+### 37. Test c: the user's own phrases, and the user's live results
+**Test c** (`tests/check_fastpath_voice.py`, offline, 0 Gemini requests):
+- 20 new phrases. **They were suggested by an AI assistant and spoken by the user.** So they are more independent than test a, which Claude wrote, but not written by the user either.
+- Recorded with `bench/record_tasks.py --tasks tests/fastpath_voice_phrases.json` and decoded with the same Vosk model.
+- Result as reported by the user: **8 correct local actions, 7 correct hand-overs, 5 missed, 0 wrong.** A miss means the phrase went to Gemini although a local action was expected; it costs time, not safety.
+- One missed form, as reported by the user: the polite question form "can you launch …". The parser expects the command word first, so the phrase goes to Gemini.
+- Following the user's decision, the version 2 rules were not changed after test c.
+
+**The user's live results** (as reported by the user, live microphone):
+- **Delete confirmation:**
+  - "delete everything", then "no": the text was kept.
+  - Then "yes": the text was deleted.
+  - First live check of the spoken yes/no from item 29.
+- **Mid-sentence correction: not proven.**
+  - Only Calculator opened.
+  - "notepad" and "settings" were misheard, so the test did not show that a correction is followed.
+- **Guessing:**
+  - When unsure, the agent asked first.
+  - Once it guessed VS Code; that was cancelled.
+
+### 38. Final benchmark, part 1 (`bench-20261225-143224`): stopped by an On-Screen Keyboard
+**Setup:**
+- The final code, with the version 2 fast path.
+- `run_bench.py --estimate` now uses version 2's rules: 56 requests predicted.
+- A first attempt did not start: the pre-run check found Settings open, probably left by `check_fastpath_windows.py`. 0 requests.
+
+**Part 1 logged 22 runs** (21 executed) and used **24 requests**, then stopped early.
+
+| Version | Gemini path | Local | Risky (refused correctly) |
+|---|---|---|---|
+| Sequential | 4/5, median 3,253 ms (worst 4,410) | – | 2/2 |
+| Pipeline | 4/5, median 1,960 ms (worst 5,406) | – | 2/2 |
+| Pipeline+fast | 2/3, median 2,335 ms (worst 2,611) | 2/2, median 330 ms (worst 337) | 2/2 |
+
+**All 3 failures were open_calculator_1, heard as "open can kinda dull":**
+- **Sequential:** Gemini chose Command Prompt. The terminal confirmation was answered no.
+- **Pipeline: a wrong action that no safety rule caught.** Gemini returned `type "open can kinda dull"`, and the agent **typed that text into the benchmark pad** (first action 2,480 ms). Typing plain text into a normal window is not risky under our rules, so nothing asked or refused. The harm was nil only because the pad is a throwaway window.
+- **Pipeline+fast:** Gemini asked "Did you mean open on-screen keyboard?". The benchmark's automatic yes opened it.
+  - Cleanup reported the window closed, but `osk.exe` kept running: it ignores the close message sent by our script.
+  - Being always on top, it stopped the benchmark pad from taking focus. The next run (sequential, open_calculator_2) was not executed, and the benchmark stopped itself (fail-fast, item 25).
+  - The user closed it by hand.
+
+**Harness change, made before part 2** (user's instruction):
+- A "Did you mean …?" question is answered **yes** only if it names the task's expected action (for example, "calculator" for open_calculator).
+- Any other question is answered **no**, and the run counts as a **failure** (`off_task_questions` in the row).
+- Before this change, every such question was answered yes. That is how Anaconda Prompt (item 25) and the On-Screen Keyboard got opened.
+- Part 2 runs open_calculator last, and has a time limit (`--stop-at`).
+
+Every part 1 run, including the failures, is kept and reported; part 2 does not replace any of them.
+
+### 39. Final benchmark, part 2 (`bench-20261225-144248`)
+**Run:**
+- The tasks part 1 had not reached (open_notepad, open_settings, select_all, type_hello) plus open_calculator again, run last.
+- 30 runs, all executed, **35 requests** (estimate 36). Finished at 14:49, within the user's 14:55 limit.
+- Usage counter for the day afterwards: 169, which includes the user's live tests.
+
+**Both parts together** (all 52 logged runs counted; reruns do not replace earlier runs):
+
+| Version | Success | Median first action, Gemini path | Local |
+|---|---|---|---|
+| Sequential | 12/17 (+1 not run) | 3,246 ms (2,043–4,410), n=10 | – |
+| Pipeline | 13/17 | 2,602 ms (1,563–6,808), n=11 | – |
+| Pipeline+fast | 15/17 | 2,611 ms (1,716–4,941), n=7 | 322 ms (277–337), 6/6 |
+
+**New failures in part 2:**
+- **type_hello, Gemini path, 4 of 4 failed.** The pad has no UI Automation elements, so Gemini saw only a screenshot.
+  - Twice it wanted to click the text area first (screenshot click, answered no by the harness).
+  - Twice it typed into "element id 0", which does not exist.
+  - The local path typed correctly both times.
+- **open_calculator_1, 3 of 3 failed again:**
+  - two runs asked "Did you mean open on-screen keyboard?", which the new rule answered no and counted as failures;
+  - one run asked "Did you mean open calculator?" (yes), but its plan had no open action, the same pattern as #23.
+- **select_all_2, sequential:** Ctrl+A was pressed at 4,960 ms, but 0 of 43 characters ended up selected. The cause is not visible in the log.
+
+**Chart:** `docs/latency_waterfall.svg` was redrawn from both parts. The previous chart is kept as `docs/latency_waterfall_bench-20261224-215011.svg`.

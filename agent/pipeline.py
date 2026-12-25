@@ -30,7 +30,7 @@ from pathlib import Path
 import uiautomation as auto
 
 from . import config  # importing the package sets DPI awareness first
-from . import uia, watcher
+from . import fastpath, uia, watcher
 from .executor import Executor
 from .listener import Listener, MicSource, Utterance, WavSource, load_model
 from .planner import Planner, StreamHandle
@@ -216,6 +216,9 @@ class Pipeline:
         self.input_label = "mic"
         self.last_trace: Trace | None = None  # for the benchmark
         safety.voice_confirm = self._voice_answer
+        if use_fast_path:
+            n = fastpath.load_shortcuts()  # names only, read once from the Start-menu folders
+            print(f"  fast path: {n} Start-menu shortcuts usable (uninstall/remove/reset/repair excluded)")
 
     # ------------------------------------------------ listener hooks (main thread)
     def on_start(self, t: float):
@@ -225,7 +228,7 @@ class Pipeline:
         if (self.awaiting.is_set() or len(text.split()) < config.SPEC_MIN_WORDS
                 or text in YES | NO):
             return  # one word is usually an unfinished partial: wait, don't spend quota
-        if self.use_fast_path and fast_path(text):
+        if self.use_fast_path and fastpath.plan(text, self.watch.latest()[1])[0]:
             return  # will be handled locally: don't spend quota
         if self.spec is not None and _norm(self.spec.text) == _norm(text):
             return  # same words as the request already running
@@ -289,11 +292,13 @@ class Pipeline:
         self.acting.append(done_acting)
 
         req: Request | None = None
-        acts = fast_path(text) if self.use_fast_path else None
+        acts = None
+        if self.use_fast_path:
+            frame, snap = self.watch.latest(trace)  # names are matched against this snapshot
+            acts, trace.info["fast_match"] = fastpath.plan(text, snap)
         if acts:
             self._cancel_spec("handled locally")
             trace.info["path"] = "local"
-            frame, snap = self.watch.latest(trace)
             trace.mark("plan_ready")
             source, shot = iter(acts), None
             trace.info["actions"] = acts

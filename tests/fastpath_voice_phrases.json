@@ -1,0 +1,22 @@
+[
+  {"id": "fp01", "say": "click the save button", "expect": "act", "action": {"a": "click", "name": "Save"}},
+  {"id": "fp02", "say": "delete this file", "expect": "gemini"},
+  {"id": "fp03", "say": "please open paint", "expect": "act", "action": {"a": "open", "app": "Paint"}},
+  {"id": "fp04", "say": "can you launch the calculator", "expect": "act", "action": {"a": "open", "app": "Calculator"}},
+  {"id": "fp05", "say": "start file explorer", "expect": "act", "action": {"a": "open", "app": "File Explorer"}},
+  {"id": "fp06", "say": "open spotify", "expect": "act", "action": {"a": "open", "app": "Spotify"}},
+  {"id": "fp07", "say": "click on privacy", "expect": "act", "action": {"a": "click", "name": "Privacy"}},
+  {"id": "fp08", "say": "press the cancel button", "expect": "act", "action": {"a": "click", "name": "Cancel"}},
+  {"id": "fp09", "say": "select the downloads folder", "expect": "act", "action": {"a": "click", "name": "Downloads"}},
+  {"id": "fp10", "say": "click the help menu", "expect": "act", "action": {"a": "click", "name": "Help"}},
+  {"id": "fp11", "say": "scroll down a little", "expect": "act", "action": {"a": "scroll", "dir": "down"}},
+  {"id": "fp12", "say": "scroll up please", "expect": "act", "action": {"a": "scroll", "dir": "up"}},
+  {"id": "fp13", "say": "press control a", "expect": "act", "action": {"a": "key", "keys": "ctrl+a"}},
+  {"id": "fp14", "say": "type good morning", "expect": "act", "action": {"a": "type", "text": "good morning"}},
+  {"id": "fp15", "say": "open notepad and type hello", "expect": "gemini"},
+  {"id": "fp16", "say": "click the apply button", "expect": "gemini"},
+  {"id": "fp17", "say": "click that one", "expect": "gemini"},
+  {"id": "fp18", "say": "click the button next to cancel", "expect": "gemini"},
+  {"id": "fp19", "say": "uninstall zoom", "expect": "gemini"},
+  {"id": "fp20", "say": "close everything without saving", "expect": "gemini"}
+]
