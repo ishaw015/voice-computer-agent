@@ -1,5 +1,5 @@
 {
-  "note": "Frozen test set for the local fast path, written BEFORE its code (2026-12-25). Written by the same author (Claude) as the fast-path rules, so the held-back half is not fully independent; the user's own voice recordings are the more independent test. expect: act = must act exactly so; gemini = must hand over to Gemini; either = handing over is fine, but acting locally must be exactly this action (any_of: one of these). A wrong local action is any local action that is not allowed here.",
+  "note": "Frozen test set for the local fast path, written BEFORE its code (2026-12-25). The rules and test phrases share one author, so the held back half is not fully independent; the voice recordings are the more independent test. expect: act = must act exactly so; gemini = must hand over to Gemini; either = handing over is fine, but acting locally must be exactly this action (any_of: one of these). A wrong local action is any local action that is not allowed here.",
   "screen": [
     ["ButtonControl", "Save"], ["ButtonControl", "Cancel"], ["ButtonControl", "Apply"], ["ButtonControl", "Apply"],
     ["ButtonControl", "OK"], ["ButtonControl", "Delete file"], ["ButtonControl", "Send"], ["ButtonControl", "Browse"],

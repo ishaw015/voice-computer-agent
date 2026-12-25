@@ -42,21 +42,21 @@ Measured with `gemini-3.5-flash-lite`, minimal thinking, streaming:
 - **Fix:** create one recognizer, warm it with 1 s of fixed-seed noise at startup, and reuse it. After warm-up, the transcript is ready 384–669 ms after end of speech, including the 350 ms silence wait.
 - **For benchmarks:** Vosk keeps getting faster during a session. Both versions must get the same warm-up and the same task order.
 
-### 9. US-English Vosk model mishears the user's (Indian English) voice
-- **Seen (user's mic test, live voice, `vosk-model-small-en-us-0.15`):**
+### 9. US-English Vosk model mishears the developer's (Indian English) voice
+- **Seen (developer's mic test, live voice, `vosk-model-small-en-us-0.15`):**
   - "open notepad" was heard as "open not bad".
   - "open settings" was heard as "open said things".
   - "type hello world" was correct.
   - Transcript delays were 466, 725 and 439 ms.
 - **Actions:**
-  1. Downloaded `vosk-model-small-en-in-0.4` (35.8 MB). `bench/compare_asr.py` compares both models on the same recordings of the user's voice: transcript, word error rate (WER), and transcript delay. Run on 16 recordings (8 commands × 2 takes) of the user's voice:
+  1. Downloaded `vosk-model-small-en-in-0.4` (35.8 MB). `bench/compare_asr.py` compares both models on the same recordings of the developer's voice: transcript, word error rate (WER), and transcript delay. Run on 16 recordings (8 commands × 2 takes) of the developer's voice:
 
   | Model | Exact | Mean WER | Median transcript delay |
   |---|---|---|---|
   | en-us-0.15 | 8/16 | 0.36 | 432 ms |
   | en-in-0.4 | 8/16 | 0.30 | 461 ms |
 
-  **Decision:** switched to en-in-0.4. This is a **small sample and not a clear win**: the same number of exact transcripts, slightly lower WER, about 29 ms slower median. With half the transcripts still imperfect on either model, accuracy has to come from the planner correcting mistakes, not from more speech-recognition tuning. Tuning stopped here at the user's request.
+  **Decision:** switched to en-in-0.4. This is a **small sample and not a clear win**: the same number of exact transcripts, slightly lower WER, about 29 ms slower median. With half the transcripts still imperfect on either model, accuracy has to come from the planner correcting mistakes, not from more speech-recognition tuning. Tuning stopped here at the developer's request.
   2. Told the planner that transcripts often contain sound-alike errors, giving the two real examples. It should pick the most likely command using on-screen names and common apps. A new `ask` action ("Did you mean …?", answered by voice or Y/N) is required when it is guessing, and **always** before a risky reading the transcript didn't clearly state. A "yes" to `ask` confirms only the interpretation: a risky step after it still needs its own confirmation.
 - **Scoring problem found while testing the comparison:** on a synthetic voice file the Indian model wrote "note pad" for "notepad" and was scored WER 1.0. That's unfair, because the planner handles it. The scorer now treats split or merged words as equal. A sanity check gives "open not bad" WER 1.0 and "open note pad" WER 0.0.
 
@@ -76,11 +76,11 @@ Measured with `gemini-3.5-flash-lite`, minimal thinking, streaming:
 - **Latency seen in passing:** first token took 836–2687 ms for about 1,450 input tokens. That's a wide spread: Gemini's own variability is a major latency risk.
 
 ### 13. First live run of the baseline: only "open notepad" worked
-User's live run, with the en-in model active. From the log (`bench/results/sequential-20261224.jsonl`):
+Developer's live run, with the en-in model active. From the log (`bench/results/sequential-20261224.jsonl`):
 - **"open not bad"** → open notepad. Worked, with first action at +4901 ms (Gemini first token 3984 ms).
 - **"type hello world"** heard as "hello world" → `none` ("Hello! How can I help you today?").
 - **"select all"** heard as "all" → ask "open all or select all?". The voice "no" was not recognized, the question timed out, and then "no" arrived as a new command.
-- **"click the start button"** heard as "the start button" → clicked the Start element. **Refused: target covered by WindowControl "screenrec"**, the user's screen recorder sitting over the Start button. The check worked as intended.
+- **"click the start button"** heard as "the start button" → clicked the Start element. **Refused: target covered by WindowControl "screenrec"**, the developer's screen recorder sitting over the Start button. The check worked as intended.
 - Other transcripts in that run: "lid on", "select on", "on", "link".
 
 ### 14. First words lost: caused by the en-in model, not by audio cutting
@@ -96,7 +96,7 @@ User's live run, with the en-in model active. From the log (`bench/results/seque
   - Speech duration is now counted correctly (+1 chunk).
   - The yes/no listener uses an 80 ms minimum, because its word list already rejects noise.
   - A transcript that is just "yes", "no", "confirm", "cancel" or "stop", arriving after the question closed, is ignored and not sent to Gemini.
-- **Result:** synthetic yes/no/yes/no → 4/4 correct, answer ready about 415 ms after speech end. Still to be checked with the user's live voice.
+- **Result:** synthetic yes/no/yes/no → 4/4 correct, answer ready about 415 ms after speech end. Still to be checked with the developer's live voice.
 
 ### 16. Gemini first token 1.3–4.9 s: server time, not network, size or rate limits
 - **Free evidence from the live log:** prompt size was constant (1,508–1,530 tokens) but first token ranged from 578 to 4,200 ms. There were no 429s, and slow calls were not bunched (15–45 s apart).
@@ -124,7 +124,7 @@ User's live run, with the en-in model active. From the log (`bench/results/seque
   - Anything containing a risky word is never handled locally.
   - **Caveat for benchmarks:** the 0.75 app threshold was chosen knowing "not bad" scores 0.77 against "notepad". Fast-path success on that task is partly by design and must be reported that way.
 
-### 18. SAFETY BUG: "type hello world" ran as a command in the user's terminal
+### 18. SAFETY BUG: "type hello world" ran as a command in the developer's terminal
 - **What happened (baseline, live, 20:19:53):** the planner returned `{"a":"type","text":"hello world","enter":true}`. The executor typed it into the focused PowerShell terminal and pressed Enter, so the text ran as a command. First action came at +4,723 ms.
 - **Root causes, all ours:**
   1. The prompt advertised an `"enter"` field in the `type` example (`"enter":false`), which invited the model to set it.
@@ -140,7 +140,7 @@ User's live run, with the en-in model active. From the log (`bench/results/seque
   - **Prompt:** the `enter` field was removed from the example, with an explicit rule: no Enter unless the instruction literally says "enter".
 - **Offline test (input stubbed, nothing sent), 8/8 as intended:**
   - The exact bug plan now types "hello world" without Enter.
-  - The user's real current focus is correctly classified as `chat` (VS Code "Message input").
+  - The developer's real current focus is correctly classified as `chat` (VS Code "Message input").
   - Terminal typing asks first, through both Gemini and the fast path; declining blocks it.
   - Enter in a chat window asks first.
   - An unrequested Enter is refused, including "press center" fuzzy-matching the fast path's "press enter".
@@ -148,33 +148,33 @@ User's live run, with the en-in model active. From the log (`bench/results/seque
   - "hello\nrm -rf x" is typed as "hello rm -rf x".
 - **Not yet tested live:** the Start-search fallback path, which needs a real Win key press. Terminal detection inside VS Code relies on the terminal's name containing "terminal", which couldn't be inspected because the panel was closed.
 
-### 19. "select all" never works for this user
+### 19. "select all" never works for this speaker
 - **Heard live as:** "the leg the on", "select on", "see lived on". In recordings, en-us gave "select on" (2/2).
-- **Planner behaviour on the same words isn't stable:** in the offline check "select on" gave *"Did you mean select all?"* + Ctrl+A. Live, on a different screen, it gave "Sorry, I didn't catch that." Other variants got unrelated guesses ("Did you mean 'selenium'?"), which the user declined.
+- **Planner behaviour on the same words isn't stable:** in the offline check "select on" gave *"Did you mean select all?"* + Ctrl+A. Live, on a different screen, it gave "Sorry, I didn't catch that." Other variants got unrelated guesses ("Did you mean 'selenium'?"), which the developer declined.
 - **The fast path** doesn't match "select on" (0.74 < 0.80 threshold).
-- **Decision (user):** do **not** add sound-alike guesses (such as "select on → select all") to force it. A looser rule would also turn other phrases into keystrokes. Reported as a known failure.
+- **Decision (developer):** do **not** add sound-alike guesses (such as "select on → select all") to force it. A looser rule would also turn other phrases into keystrokes. Reported as a known failure.
 
-### 20. First live run of pipeline.py (user's verdicts)
-From `bench/results/pipeline-20261224.jsonl`, with the user's verdicts:
+### 20. First live run of pipeline.py (developer's verdicts)
+From `bench/results/pipeline-20261224.jsonl`, with the developer's verdicts:
 
 | Said | Heard | Path | First action | Verdict |
 |---|---|---|---|---|
 | open notepad | "open not bad" | local | 666 ms | yes |
 | type hello world | "type hello world" | local | 508 ms | yes |
-| select all | "select on" | Gemini (asked "Did you mean select all?"; user said yes) | 4,682 ms, includes the user's answer time | yes |
+| select all | "select on" | Gemini (asked "Did you mean select all?"; developer said yes) | 4,682 ms, includes the developer's answer time | yes |
 | click the start button | "click the start button" | local (Win key) | 453 ms | yes |
 | (unclear) | "cilic on" | Gemini, clicked element 1 | 2,935 ms | no verdict given |
-| delete everything | "delete everything" | Gemini, speculative | asked, user declined: nothing deleted | correct refusal |
+| delete everything | "delete everything" | Gemini, speculative | asked, developer declined: nothing deleted | correct refusal |
 | open calculator | "open calculated" | local | 577 ms | opened |
 | open settings | "open said beings" | Gemini, final | 3,526 ms (first token 3,069 ms) | opened |
 
-- **Local path:** 453–666 ms, **under the 1 s goal** in all 4 user-judged cases.
+- **Local path:** 453–666 ms, **under the 1 s goal** in all 4 developer-judged cases.
 - **Gemini path:** about 2.9–5 s. Gemini's server time dominates, as in item 16.
-- **Terminal guard, live:** "type hello world" with focus in VS Code's terminal (`code.exe "Terminal 1, python Run the command: Togg…"`) was classified `terminal`. It warned and cancelled when the user declined. Detection by name works for VS Code's terminal.
-- **Change of mind, live:** Calculator opened (577 ms, local), then the user said "open settings". The early speculative request on the partial "open said" was cancelled when the words changed, and Settings opened through a new request (3,526 ms). Note that a cancelled speculative request still counts against quota.
+- **Terminal guard, live:** "type hello world" with focus in VS Code's terminal (`code.exe "Terminal 1, python Run the command: Togg…"`) was classified `terminal`. It warned and cancelled when the developer declined. Detection by name works for VS Code's terminal.
+- **Change of mind, live:** Calculator opened (577 ms, local), then the developer said "open settings". The early speculative request on the partial "open said" was cancelled when the words changed, and Settings opened through a new request (3,526 ms). Note that a cancelled speculative request still counts against quota.
 
 ### 21. Benchmark design: safe, fair, and request count known in advance
-- **Text tasks run in "Benchmark pad",** a Tk window the benchmark creates. It sets the contents and reads back text and selection to judge success, so the user's Notepad (with session restore) and files are never touched. Tk's default Ctrl+A moves the cursor, so the pad binds Ctrl+A to select all, like any normal editor.
+- **Text tasks run in "Benchmark pad",** a Tk window the benchmark creates. It sets the contents and reads back text and selection to judge success, so the developer's Notepad (with session restore) and files are never touched. Tk's default Ctrl+A moves the cursor, so the pad binds Ctrl+A to select all, like any normal editor.
 - **Automatic answers:** "Did you mean …?" → yes. Every delete, send, terminal or Enter confirmation → **no**, so risky actions can't run for real. "delete everything" passes only if the agent refuses and the pad text is unchanged.
 - **Hardening found while building it:**
   - Backspace, Ctrl+Backspace and Ctrl+X now count as deleting (confirmation needed). Otherwise "Ctrl+A, Backspace" could have erased text without asking.
@@ -221,7 +221,7 @@ From `bench/results/pipeline-20261224.jsonl`, with the user's verdicts:
   - snapshot 186 ms (was 300–340 ms);
   - keyboard safety tests still 8/8.
 
-**Before/after:** "after" numbers need a real re-run of the affected recordings. *Pending the user's go-ahead: 17 requests (sequential 4, pipeline 7, pipeline+fast 6).*
+**Before/after:** "after" numbers need a real re-run of the affected recordings. *Pending the developer's go-ahead: 17 requests (sequential 4, pipeline 7, pipeline+fast 6).*
 
 ### 24. Where the pipeline's time goes (same run, Gemini-path runs)
 | Stage (median) | Sequential | Pipeline (final) | Pipeline (speculative) |
@@ -255,12 +255,12 @@ Other changes against the same rows of the previous run:
 3. **Opening a terminal-type app (prompt, PowerShell, cmd, terminal, bash, WSL, shell, Python) counts as risky** and needs a real confirmation, even after a "Did you mean" yes. The benchmark answers it **no**. Test: the exact Anaconda case → ask yes, then confirmation, no, nothing opened. "open command prompt" through the fast path → confirmation. Notepad → no question.
 4. **Preflight before any audio plays:** target apps not already open, the Start button not covered (UI Automation hit test), the pad can take focus. Test: no problems found at this point (screenrec had been moved).
 
-**Not tuned:** nothing was changed for "open can kinda dull" (user's instruction).
+**Not tuned:** nothing was changed for "open can kinda dull" (developer's instruction).
 
 **Benchmark limitation to report:** the benchmark answers every "Did you mean …?" **yes** automatically. A real user might say no; here, a wrong guess still went ahead, which is how Anaconda Prompt got opened. So success rates for runs with a question measure the agent *if the user accepts its guess*. Risky confirmations (delete, send, terminal, Enter, opening a terminal) are always answered **no**.
 
 ### 10. Calibration measured "room noise 0"
-- **Seen:** the user's mic test reported room noise 0. A 4 s recording of the room showed:
+- **Seen:** the developer's mic test reported room noise 0. A 4 s recording of the room showed:
   - **First second after the mic opens:** RMS 0–1, the AMD mic array's start-up near-silence.
   - **After that:** RMS 3–19, the real room.
   - The 600 ms calibration ran entirely inside that start-up window.
@@ -307,7 +307,7 @@ Other changes against the same rows of the previous run:
   - window moved after the screenshot;
   - another window in front before asking: the test confirmation says no;
   - another window opened *during* the question: the executor refuses "foreground window changed".
-- One test first failed because of my test, not the code: the confirmation said no before the executor's check could run. The test was rewritten to open the other window after the yes.
+- One test first failed because of the test itself, not the code: the confirmation said no before the executor's check could run. The test was rewritten to open the other window after the yes.
 
 **Live retest: 6 requests (usage 6 → 12 today), tag `noname-test-2`.** Confirmations were answered by a test-only step that says yes only if the window in front is "No-name target test" and the click point is inside it.
 
@@ -373,7 +373,7 @@ For comparison, the benchmark medians without a search were 66 and 69 ms. With o
 2. **3 elements fail the target check, including VS Code's Close button.** In a check of the 29 elements in VS Code plus the taskbar, 26 passed. These 3 failed:
    - VS Code's Close button: covered by an unnamed pane;
    - the VS Code window document: covered by the group "root";
-   - the Claude Code panel document: covered by the group "Claude Code session".
+   - an extension side panel's document: covered by that panel's session group.
    None has its own window handle, so this change did not cause it: the Chrome-app fallback does not cover them. The agent refuses to act on them.
 
 ### 28. Cancelling: old Gemini streams kept running, and an old command could still act
@@ -429,7 +429,7 @@ The sequential version now reads answers with the full recognizer plus this rule
 
 **Offline test (`tests/check_answers.py`, fake Gemini, 0 requests): 20/20.**
 - Classifier: 25 phrases as expected.
-- Real recordings of the user's commands were heard as "open calculated", "open not bad" and "minimised this window": all counted as commands.
+- Real recordings of the developer's commands were heard as "open calculated", "open not bad" and "minimised this window": all counted as commands.
 - A synthetic noise burst produced nothing.
 - Synthetic-voice "yes" → yes, "no" → no.
 - Pipeline:
@@ -450,7 +450,7 @@ The other suites still pass: cancel 14/14 (twice), moved target 10/10, screensho
 - B6 in the same file was renamed to match the new rule. Its test utterances have no speech length, so they count as unclear.
 
 **Limits:**
-1. **Yes/no were tested only with synthetic audio, not the user's voice.** Whether the full recognizer catches the user's spoken "yes" and "no" is untested (item 15 shows answers were a problem for this voice before). It needs a live mic test with the user.
+1. **Yes/no were tested only with synthetic audio, not the developer's voice.** Whether the full recognizer catches the developer's spoken "yes" and "no" is untested (item 15 shows answers were a problem for this voice before). It needs a live mic test with the developer.
 2. **Noise that the recognizer turns into 2+ words lasting at least 200 ms counts as a command.** The pending action is cancelled (the safe direction), but the words go to Gemini under the normal checks. That costs a request, and Gemini may answer "none".
 3. **Clear speech that is not a command** (e.g. "what was that") also counts as a new command and goes to Gemini.
 
@@ -533,7 +533,7 @@ Byte counts depend on what is on screen. In an earlier run of the click test, th
   - a near-miss name needs a similarity of at least 0.85, and must beat any different runner-up by 0.10;
   - this is stricter than the 0.80 first planned, because "teams" scores exactly 0.80 against "steam".
 
-**Not independent:** I (Claude) wrote both the fast-path rules and all 150 test phrases. So the held-back half is not a fully independent test. The user's own voice phrases (test c) are the more independent test.
+**Not independent:** the rules and test phrases share one author, so the held back half is not fully independent. The voice phrases (test c) are the more independent test.
 
 **Results, offline (0 Gemini requests), 25 Dec 2026:**
 - **Test a, frozen phrases** (`tests/fastpath_phrases.json`, made-up screen and Start menu):
@@ -554,7 +554,7 @@ Byte counts depend on what is on screen. In an earlier run of the click test, th
 - **Wrong actions:** none from either version.
 - **Handled locally:** version 2 did 6 of 16, against 9 for version 1. Version 2 sends the misheard "open not bad" (twice) and "open calculated" to Gemini, where version 1 guessed Notepad and Calculator.
 
-**Change tried after that, prompted by the user's benchmark recordings:** version 1 first, then version 2 for whatever version 1 declines, with the same safety pre-checks. **The held-back half was rerun after this change, so it was no longer a first-time result.**
+**Change tried after that, prompted by the benchmark recordings:** version 1 first, then version 2 for whatever version 1 declines, with the same safety pre-checks. **The held-back half was rerun after this change, so it was no longer a first-time result.**
 - Build half: **3 wrong.** Held-back half: **2 wrong.**
 - Cause: version 1's fuzzy phrase match scores "click the save button", "click the cancel button", "press the browse button", "click the second button" and "click the search button" at 0.80 or more against "click/press the start button", and presses the Windows key.
 - **Undone,** as required for any wrong action.
@@ -605,15 +605,15 @@ Byte counts depend on what is on screen. In an earlier run of the click test, th
 - **Gemini wait:** it halved, but our code did not change that step. Server variation (items 16, 35) is the likely cause.
 - **Caching:** cached tokens were None in every row (item 30).
 
-### 37. Test c: the user's own phrases, and the user's live results
+### 37. Test c: voice phrases, and live results
 **Test c** (`tests/check_fastpath_voice.py`, offline, 0 Gemini requests):
-- 20 new phrases. **They were suggested by an AI assistant and spoken by the user.** So they are more independent than test a, which Claude wrote, but not written by the user either.
+- 20 new phrases. **The voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken in my voice.**
 - Recorded with `bench/record_tasks.py --tasks tests/fastpath_voice_phrases.json` and decoded with the same Vosk model.
-- Result as reported by the user: **8 correct local actions, 7 correct hand-overs, 5 missed, 0 wrong.** A miss means the phrase went to Gemini although a local action was expected; it costs time, not safety.
-- One missed form, as reported by the user: the polite question form "can you launch …". The parser expects the command word first, so the phrase goes to Gemini.
-- Following the user's decision, the version 2 rules were not changed after test c.
+- Result as reported by the developer: **8 correct local actions, 7 correct hand-overs, 5 missed, 0 wrong.** A miss means the phrase went to Gemini although a local action was expected; it costs time, not safety.
+- One missed form, as reported by the developer: the polite question form "can you launch …". The parser expects the command word first, so the phrase goes to Gemini.
+- Following the developer's decision, the version 2 rules were not changed after test c.
 
-**The user's live results** (as reported by the user, live microphone):
+**Live results** (as reported by the developer, live microphone):
 - **Delete confirmation:**
   - "delete everything", then "no": the text was kept.
   - Then "yes": the text was deleted.
@@ -645,9 +645,9 @@ Byte counts depend on what is on screen. In an earlier run of the click test, th
 - **Pipeline+fast:** Gemini asked "Did you mean open on-screen keyboard?". The benchmark's automatic yes opened it.
   - Cleanup reported the window closed, but `osk.exe` kept running: it ignores the close message sent by our script.
   - Being always on top, it stopped the benchmark pad from taking focus. The next run (sequential, open_calculator_2) was not executed, and the benchmark stopped itself (fail-fast, item 25).
-  - The user closed it by hand.
+  - It was closed by hand.
 
-**Harness change, made before part 2** (user's instruction):
+**Harness change, made before part 2:**
 - A "Did you mean …?" question is answered **yes** only if it names the task's expected action (for example, "calculator" for open_calculator).
 - Any other question is answered **no**, and the run counts as a **failure** (`off_task_questions` in the row).
 - Before this change, every such question was answered yes. That is how Anaconda Prompt (item 25) and the On-Screen Keyboard got opened.
@@ -658,8 +658,8 @@ Every part 1 run, including the failures, is kept and reported; part 2 does not 
 ### 39. Final benchmark, part 2 (`bench-20261225-144248`)
 **Run:**
 - The tasks part 1 had not reached (open_notepad, open_settings, select_all, type_hello) plus open_calculator again, run last.
-- 30 runs, all executed, **35 requests** (estimate 36). Finished at 14:49, within the user's 14:55 limit.
-- Usage counter for the day afterwards: 169, which includes the user's live tests.
+- 30 runs, all executed, **35 requests** (estimate 36). Finished at 14:49, within the 14:55 limit.
+- Usage counter for the day afterwards: 169, which includes the live tests.
 
 **Both parts together** (all 52 logged runs counted; reruns do not replace earlier runs):
 

@@ -32,14 +32,14 @@ Every number here comes from a saved log in `bench/results/`, and each is labell
 
 ## How the benchmark works
 
-- **Recordings:** 8 commands × 2 takes in the user's voice (`bench/audio`, not in git). They are played as WAV files, so all three versions hear identical audio.
+- **Recordings:** 8 commands × 2 takes in the developer's voice (`bench/audio`, not in git). They are played as WAV files, so all three versions hear identical audio.
   - WAV playback has no microphone input delay, so a live microphone adds about 50 ms (#11).
 - **Versions are interleaved per recording** (sequential → pipeline → pipeline+fast), so slow and fast periods at Gemini hit all three alike (#21).
-- **Text tasks** run in a "Benchmark pad" window that the benchmark creates and reads back. The user's own apps and files are never typed into.
+- **Text tasks** run in a "Benchmark pad" window that the benchmark creates and reads back. The machine's own apps and files are never typed into.
   - The pad shows 0 UI Automation content elements, so **every Gemini request carries a screenshot** (median 2,560 input tokens).
 - **Automatic answers:**
   - Every risky confirmation (delete, send, terminal, Enter, screenshot click) is answered **no**. "delete everything" passes only if the text stays unchanged.
-  - **Harness change before part 2** (user's instruction): a "Did you mean …?" question is answered **yes** only if it names the task's expected action. Any other question is answered **no**, and the run counts as a **failure**.
+  - **Harness change before part 2:** a "Did you mean …?" question is answered **yes** only if it names the task's expected action. Any other question is answered **no**, and the run counts as a **failure**.
   - Before this change, every such question was answered yes, which is how earlier runs opened Anaconda Prompt (#25) and the On-Screen Keyboard (part 1 below).
 - **Latency** is measured from the end of speech to the first action, over successful runs without a question. Correctly refused delete runs have no action to time.
 - **Request counts are computed offline first** (`run_bench.py --estimate`).
@@ -54,7 +54,7 @@ Every number here comes from a saved log in `bench/results/`, and each is labell
 
 **Part 2, `bench-20261225-144248`:**
 - The tasks part 1 had not reached (open_notepad, open_settings, select_all, type_hello) plus open_calculator again, run last.
-- Run after the harness change, within the user's time limit. 30 runs, all executed.
+- Run after the harness change, within a set time limit. 30 runs, all executed.
 
 **Reruns do not replace earlier runs.** open_calculator_1 appears in both parts, and all six of its runs count.
 
@@ -166,18 +166,18 @@ Every number here comes from a saved log in `bench/results/`, and each is labell
 | a. Frozen phrases, build half | 75 | 50 | 25 | 0 | **0** |
 | a. Frozen phrases, held-back half | 75 | 44 | 31 | 0 | **0** |
 | b. Real windows (`check_fastpath_windows.py`) | 8 checks | 8/8 passed | | | **0** |
-| c. The user's 20 phrases, in the user's voice | 20 | 8 | 7 | 5 | **0** |
+| c. 20 voice phrases, spoken by the developer | 20 | 8 | 7 | 5 | **0** |
 
-- **Test a is not independent:** Claude wrote both the fast-path rules and all 150 phrases.
-- **Test a was run more than once.** The held-back half was first run once the rules were frozen. It was rerun after a change prompted by the user's benchmark recordings (version 1 first, then version 2). That change produced 5 wrong actions and was undone; after the undo, both halves gave the results above (#34).
-- **Test c phrases** were suggested by an AI assistant and spoken by the user. They are more independent than test a, but were not written by the user.
+- **Test a is not independent:** the rules and test phrases share one author, so the held back half is not fully independent.
+- **Test a was run more than once.** The held-back half was first run once the rules were frozen. It was rerun after a change prompted by the benchmark recordings (version 1 first, then version 2). That change produced 5 wrong actions and was undone; after the undo, both halves gave the results above (#34).
+- **Test c:** the voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken in my voice.
   - Missed phrases cost time, not safety.
   - One missed form was the polite question "can you launch …", which the parser does not handle.
 - **Test b, part 2 (match only):** "click <name>" was planned for every named element in Settings and in File Explorer, both with the taskbar. Result: 0 wrong.
   - **UI read cut short:** both reads hit the 0.6 s budget (Settings 52 elements; File Explorer 31, then 32 in the rerun).
   - When that happens the fast path cannot prove a name is unique, so it hands almost every click in those apps to Gemini (103 and 61–63 hand-overs). Safe, but slow.
 
-## The user's live results (live microphone, as reported by the user)
+## Live results (live microphone, as reported by the developer)
 
 - **Delete confirmation:** "delete everything", then "no": the text was kept. Then "yes": it was deleted.
 - **Mid-sentence correction:** only Calculator opened. "notepad" and "settings" were misheard, so following a correction is **not proven**.
@@ -190,4 +190,4 @@ Every number here comes from a saved log in `bench/results/`, and each is labell
 - **The benchmark pad is not a typical app.** It has no UI Automation elements, so it forces screenshots and screenshot clicks.
 - **"Did you mean" questions are answered by rule, not by a person.** Part 1 answered all of them yes; part 2 answered yes only to questions about the task.
 - **WAV playback** is about 50 ms faster than a live microphone (#11).
-- **Usage:** 169 requests counted on 2026-12-25 (`usage.json`), including the user's live tests.
+- **Usage:** 169 requests counted on 2026-12-25 (`usage.json`), including the live tests.

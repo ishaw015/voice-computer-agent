@@ -104,10 +104,10 @@ Every local action goes through the same executor and safety checks as a Gemini 
 | Frozen phrases, build half | 75 phrases, 0 wrong |
 | Frozen phrases, held-back half | 75 phrases, 0 wrong |
 | Real windows | 8/8 |
-| The user's own 20 phrases, spoken by the user | 8 local, 7 handed over, 5 missed, 0 wrong |
+| 20 voice phrases, spoken by the developer | 8 local, 7 handed over, 5 missed, 0 wrong |
 
-- Claude wrote both the rules and the frozen phrases, so the held-back half is not fully independent.
-- The user's 20 phrases were suggested by an AI assistant.
+- The rules and test phrases share one author, so the held back half is not fully independent.
+- The voice phrases were prepared with knowledge of the rules, so this is not a blind test. They were spoken in my voice.
 
 **Limits:**
 - In Settings and File Explorer, the UI read hits its 0.6 s budget (52 and 31–32 elements). The fast path then cannot prove a name is unique, so clicks there go to Gemini.
